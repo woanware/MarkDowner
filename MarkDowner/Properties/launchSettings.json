@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "MarkDowner (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "MarkDowner (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

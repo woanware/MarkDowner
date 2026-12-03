@@ -1,0 +1,335 @@
+param(
+    [Parameter(Mandatory)][int]$AppPid,
+    [Parameter(Mandatory)][string]$ArtifactDirectory,
+    [string]$TestName = '*'
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$previousWorkflowId = $env:WINAPP_UI_WORKFLOW_ID
+$env:WINAPP_UI_WORKFLOW_ID = [guid]::NewGuid().ToString('N')
+$results = [Collections.Generic.List[object]]::new()
+$screenshots = [Collections.Generic.List[string]]::new()
+$hwnd = $null
+
+function Invoke-WinAppChecked {
+    param([string[]]$Arguments)
+    $global:LASTEXITCODE = $null
+    $output = @(& winapp @Arguments)
+    if ($null -eq $global:LASTEXITCODE -or $global:LASTEXITCODE -ne 0) {
+        throw "winapp $($Arguments -join ' ') failed: $($output -join "`n")"
+    }
+    $output
+}
+
+function Invoke-Ui {
+    param([string[]]$Arguments)
+    Invoke-WinAppChecked (@('ui') + $Arguments + @('-w', "$hwnd"))
+}
+
+function Test-UI {
+    param([string]$Name, [scriptblock]$Script)
+    if ($Name -notlike $TestName) { return }
+    try {
+        & $Script | Out-Null
+        $results.Add(@{ name = $Name; status = 'PASS' })
+    } catch {
+        $results.Add(@{ name = $Name; status = 'FAIL'; detail = "$_" })
+    }
+}
+
+function Get-Elements($nodes) {
+    foreach ($node in $nodes) {
+        if ($null -ne $node) {
+            $node
+            Get-Elements $node.children
+        }
+    }
+}
+
+function Read-Text([string]$Selector) {
+    (Invoke-Ui @('get-value', $Selector, '--json') | ConvertFrom-Json).text
+}
+
+function Save-Screenshot([string]$Name) {
+    $path = Join-Path $ArtifactDirectory $Name
+    if (Test-Path -LiteralPath $path) { throw "Evidence path already exists: $path" }
+    Invoke-Ui @('screenshot', '--output', $path, '--json') | Out-Null
+    if (-not (Test-Path -LiteralPath $path) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+        throw "Screenshot not delivered: $path"
+    }
+    $screenshots.Add($path)
+}
+
+function Invoke-DocumentLink([string]$Name) {
+    $inspection = Invoke-Ui @('inspect', '--root', 'MarkdownPreview', '--type', 'Hyperlink', '--json') | ConvertFrom-Json
+    $windows = @($inspection.windows | Where-Object { @($_.elements | Where-Object name -eq $Name).Count -gt 0 })
+    if ($windows.Count -ne 1) { throw "Expected one WebView window containing link '$Name'." }
+    Invoke-WinAppChecked @('ui', 'invoke', $Name, '--type', 'Hyperlink', '-w', "$($windows[0].hwnd)") | Out-Null
+}
+
+function Get-PreviewHeading {
+    $inspection = Invoke-Ui @('inspect', 'MarkdownPreview', '--depth', '12', '--json') | ConvertFrom-Json
+    $headings = @(Get-Elements @($inspection.windows.elements) | Where-Object {
+        $_.automationId -eq 'make-room-for-a-good-idea' -and -not $_.isOffscreen -and $_.width -gt 0
+    })
+    if ($headings.Count -ne 1) { throw 'Expected one visible preview heading with measurable bounds.' }
+    $headings[0]
+}
+
+function Open-TestFolder([string]$Path) {
+    Invoke-Ui @('click', 'OpenFolder')
+    Start-Sleep -Seconds 1
+    $windows = @(Invoke-WinAppChecked @('ui', 'list-windows', '--json') | ConvertFrom-Json)
+    $picker = @($windows | Where-Object { "$($_.ownerHwnd)" -eq "$hwnd" -and $_.processName -eq 'PickerHost' })
+    if ($picker.Count -ne 1) { throw 'Expected one native folder picker owned by this app.' }
+    $pickerHwnd = [string]$picker[0].hwnd
+    Invoke-WinAppChecked @('ui', 'set-value', '1152', $Path, '-w', $pickerHwnd)
+    Invoke-WinAppChecked @('ui', 'invoke', 'Select Folder', '--type', 'Button', '-w', $pickerHwnd)
+    Invoke-Ui @('wait-for', 'StatusText', '--value', 'Folder opened', '-t', '8000')
+}
+
+try {
+    $ArtifactDirectory = [IO.Path]::GetFullPath($ArtifactDirectory)
+    New-Item -ItemType Directory -Force -Path $ArtifactDirectory | Out-Null
+    $windows = @(Invoke-WinAppChecked @('ui', 'list-windows', '-a', "$AppPid", '--json') | ConvertFrom-Json)
+    $main = $windows | Where-Object { $_.hwnd -and $_.className -eq 'WinUIDesktopWin32WindowClass' } | Select-Object -First 1
+    if (-not $main) { throw 'No local app window found.' }
+    $hwnd = [string]$main.hwnd
+
+    Test-UI 'Initial state and accessible application controls' {
+        Invoke-Ui @('wait-for', 'WelcomeOpenFolder', '-t', '5000')
+        Invoke-Ui @('wait-for', 'ExploreSample', '--gone', '-t', '2000')
+        Invoke-Ui @('wait-for', 'A home for your Markdown', '--gone', '-t', '2000')
+        Invoke-Ui @('wait-for', 'Find a note', '--gone', '-t', '2000')
+        Invoke-Ui @('wait-for', 'OpenFolder', '--root', 'AppTitleBar', '-t', '3000')
+        Invoke-Ui @('wait-for', 'ToggleTheme', '--root', 'AppTitleBar', '-t', '3000')
+        Invoke-Ui @('wait-for', 'SourceEditor', '--gone', '-t', '2000')
+        $tree = Invoke-Ui @('inspect', '--interactive', '--json') | ConvertFrom-Json
+        $controls = @(Get-Elements @($tree.windows.elements) | Where-Object { $_.className -eq 'Button' -or $_.className -eq 'TextBox' })
+        if ($controls.Count -lt 5) { throw 'Too few controls to audit.' }
+        $missing = @($controls | Where-Object { -not $_.automationId -or -not $_.name })
+        if ($missing.Count) { throw "Missing application control name or ID: $($missing | ConvertTo-Json -Compress)" }
+        Save-Screenshot '01-welcome.png'
+    }
+
+    Test-UI 'Recursive sample folder opens in rendered view mode' {
+        $sampleRoot = Join-Path $ArtifactDirectory 'SampleNotes'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\SampleNotes') -Destination $sampleRoot -Recurse
+        Open-TestFolder $sampleRoot
+        Invoke-Ui @('invoke', 'Welcome.md', '--type', 'TreeItem')
+        Invoke-Ui @('wait-for', 'DocumentName', '--value', 'Welcome.md', '-t', '8000')
+        Invoke-Ui @('wait-for', 'Make room for a good idea.', '--root', 'MarkdownPreview', '-t', '8000')
+        Invoke-Ui @('wait-for', 'SourceEditor', '--gone', '-t', '2000')
+        Invoke-Ui @('wait-for', 'EditMode', '-t', '2000')
+        Invoke-Ui @('wait-for', 'EditMode', '--root', 'AppTitleBar', '--gone', '-t', '2000')
+        $tree = Invoke-Ui @('inspect', 'FileTree', '--depth', '5', '--json') | ConvertFrom-Json
+        $items = @(Get-Elements @($tree.windows.elements))
+        $note = $items | Where-Object { $_.automationId -and [IO.File]::Exists($_.automationId) -and $_.automationId.EndsWith('Welcome.md') } | Select-Object -First 1
+        if (-not $note) { throw 'File path not exposed by tree item.' }
+        $script:notePath = $note.automationId
+        $script:original = [IO.File]::ReadAllText($notePath)
+        Save-Screenshot '02-reading.png'
+    }
+
+    Test-UI 'Reading page switches between centred and left-aligned without changing the document' {
+        Invoke-Ui @('wait-for', 'LeftAlignPreview', '--value', 'Off', '-t', '2000')
+        Invoke-Ui @('invoke', 'ToggleExplorer')
+        Invoke-Ui @('invoke', 'ToggleContents')
+        Invoke-Ui @('wait-for', 'FileTree', '--gone', '-t', '2000')
+        Invoke-Ui @('wait-for', 'ContentsList', '--gone', '-t', '2000')
+        try {
+            Start-Sleep -Milliseconds 500
+            $centred = Get-PreviewHeading
+            Save-Screenshot '08-centred-page.png'
+            Invoke-Ui @('click', 'LeftAlignPreview')
+            Invoke-Ui @('wait-for', 'LeftAlignPreview', '--value', 'On', '-t', '2000')
+            Start-Sleep -Milliseconds 250
+            $left = Get-PreviewHeading
+            if ($centred.x - $left.x -lt 32) { throw 'Reading content did not move to the left.' }
+            if ([Math]::Abs($centred.y - $left.y) -gt 2) { throw 'Changing alignment moved the vertical reading position.' }
+            Save-Screenshot '09-left-aligned-page.png'
+
+            Invoke-Ui @('invoke', 'EditMode')
+            Invoke-Ui @('wait-for', 'SourceEditor', '-t', '2000')
+            Invoke-Ui @('wait-for', 'LeftAlignPreview', '--gone', '-t', '2000')
+            $source = Read-Text 'SourceEditor'
+            Invoke-Ui @('invoke', 'EditMode')
+            Invoke-Ui @('wait-for', 'Make room for a good idea.', '--root', 'MarkdownPreview', '-t', '5000')
+            Start-Sleep -Milliseconds 250
+            if ([Math]::Abs((Get-PreviewHeading).x - $left.x) -gt 2) { throw 'Returning from editing lost left alignment.' }
+            Invoke-Ui @('invoke', 'ToggleTheme')
+            Invoke-Ui @('wait-for', 'Make room for a good idea.', '--root', 'MarkdownPreview', '-t', '5000')
+            Start-Sleep -Milliseconds 250
+            if ([Math]::Abs((Get-PreviewHeading).x - $left.x) -gt 2) { throw 'Changing theme lost left alignment.' }
+            Invoke-Ui @('invoke', 'ToggleTheme')
+            Invoke-Ui @('wait-for', 'SaveDocument', '-p', 'IsEnabled', '--value', 'False', '-t', '2000')
+
+            Invoke-Ui @('click', 'LeftAlignPreview')
+            Invoke-Ui @('wait-for', 'LeftAlignPreview', '--value', 'Off', '-t', '2000')
+            Start-Sleep -Milliseconds 250
+            if ([Math]::Abs((Get-PreviewHeading).x - $centred.x) -gt 2) { throw 'Centred layout was not restored.' }
+            Invoke-Ui @('invoke', 'EditMode')
+            Invoke-Ui @('wait-for', 'SourceEditor', '--value', $source, '-t', '2000')
+            Invoke-Ui @('invoke', 'EditMode')
+        } finally {
+            Invoke-Ui @('invoke', 'ToggleExplorer')
+            Invoke-Ui @('invoke', 'ToggleContents')
+        }
+    }
+
+    Test-UI 'Nested folders expand and select Markdown documents' {
+        Invoke-Ui @('invoke', 'Guides', '--type', 'TreeItem', '--action', 'expand')
+        Invoke-Ui @('wait-for', 'Writing.md', '--type', 'TreeItem', '-t', '3000')
+        Invoke-Ui @('invoke', 'Projects', '--type', 'TreeItem', '--action', 'expand')
+        Invoke-Ui @('invoke', 'Ideas.md', '--type', 'TreeItem')
+        Invoke-Ui @('wait-for', 'DocumentName', '--value', 'Ideas.md', '-t', '3000')
+        Invoke-Ui @('wait-for', 'Ideas for a quieter workspace', '--root', 'MarkdownPreview', '-t', '5000')
+        Invoke-Ui @('invoke', 'Welcome.md', '--type', 'TreeItem')
+        Invoke-Ui @('wait-for', 'DocumentName', '--value', 'Welcome.md', '-t', '3000')
+    }
+
+    Test-UI 'Contents navigation reaches the actual rendered section' {
+        Invoke-Ui @('invoke', 'A place for every thought', '--root', 'ContentsList', '--type', 'ListItem')
+        Invoke-Ui @('wait-for', 'StatusText', '--value', 'Section: A place for every thought', '-t', '3000')
+        $tree = Invoke-Ui @('inspect', 'MarkdownPreview', '--depth', '20', '--json') | ConvertFrom-Json
+        $heading = @(Get-Elements @($tree.windows.elements) | Where-Object {
+            $_.name -eq 'A place for every thought' -and -not $_.isOffscreen
+        })
+        if (-not $heading.Count) { throw 'Target heading is not visible in the viewer.' }
+        Save-Screenshot '03-section.png'
+    }
+
+    Test-UI 'Contents pane can be hidden and restored' {
+        Invoke-Ui @('invoke', 'ToggleContents')
+        Invoke-Ui @('wait-for', 'ContentsList', '--gone', '-t', '2000')
+        Invoke-Ui @('invoke', 'ToggleContents')
+        Invoke-Ui @('wait-for', 'ContentsList', '-t', '2000')
+    }
+
+    Test-UI 'Edit mode provides the full Markdown toolbar' {
+        Invoke-Ui @('invoke', 'EditMode')
+        Invoke-Ui @('wait-for', 'SourceEditor', '-t', '2000')
+        foreach ($id in @('FormatHeading','FormatBold','FormatItalic','FormatStrike','FormatLink','FormatList','FormatNumbered','FormatQuote','FormatCode')) {
+            Invoke-Ui @('wait-for', $id, '-t', '2000')
+        }
+        Invoke-Ui @('set-value', 'SourceEditor', 'word')
+        Invoke-Ui @('send-keys', 'ctrl+a', '--target', 'SourceEditor', '--via', 'send-input')
+        Invoke-Ui @('invoke', 'FormatBold')
+        Invoke-Ui @('wait-for', 'SourceEditor', '--value', '**word**', '-t', '2000')
+        Save-Screenshot '04-editing.png'
+    }
+
+    Test-UI 'Unsaved edits survive refresh and cancellation' {
+        Invoke-Ui @('invoke', 'RefreshFolder')
+        Invoke-Ui @('wait-for', 'SourceEditor', '--value', '**word**', '-t', '2000')
+        Invoke-Ui @('invoke', 'Welcome.md', '--type', 'TreeItem')
+        Invoke-Ui @('invoke', 'Guides', '--type', 'TreeItem', '--action', 'expand')
+        Invoke-Ui @('invoke', 'Writing.md', '--type', 'TreeItem')
+        Invoke-Ui @('wait-for', 'Close', '--class-name', 'Button', '-t', '2000')
+        Save-Screenshot '05-unsaved.png'
+        Invoke-Ui @('invoke', 'Close', '--class-name', 'Button')
+        Invoke-Ui @('wait-for', 'SourceEditor', '--value', '**word**', '-t', '2000')
+        Invoke-Ui @('wait-for', 'DocumentName', '--value', 'Welcome.md', '-t', '2000')
+    }
+
+    Test-UI 'Saving changes the original file and restores clean state' {
+        Invoke-Ui @('invoke', 'SaveDocument')
+        Invoke-Ui @('wait-for', 'StatusText', '--value', 'All changes saved', '-t', '3000')
+        if ([IO.File]::ReadAllText($notePath) -ne '**word**') { throw 'Save did not persist editor contents.' }
+        Invoke-Ui @('invoke', 'EditMode')
+        Invoke-Ui @('wait-for', 'word', '--root', 'MarkdownPreview', '--type', 'Text', '-t', '5000')
+        Invoke-Ui @('invoke', 'EditMode')
+        Invoke-Ui @('set-value', 'SourceEditor', $original)
+        Invoke-Ui @('invoke', 'SaveDocument')
+        Invoke-Ui @('wait-for', 'StatusText', '--value', 'All changes saved', '-t', '3000')
+        $saved = [IO.File]::ReadAllText($notePath)
+        if ($saved.ReplaceLineEndings("`n") -ne $original.ReplaceLineEndings("`n")) { throw 'Sample restore differs from original.' }
+        if ($saved -ne $original) { throw 'Saving changed the original line ending convention.' }
+        Invoke-Ui @('invoke', 'EditMode')
+    }
+
+    Test-UI 'Both light and dark document themes are usable' {
+        Invoke-Ui @('invoke', 'ToggleTheme')
+        Invoke-Ui @('wait-for', 'Make room for a good idea.', '--root', 'MarkdownPreview', '-t', '5000')
+        Invoke-Ui @('hover', 'DocumentName')
+        Start-Sleep -Milliseconds 500
+        Save-Screenshot '06-alternate-theme.png'
+        Invoke-Ui @('invoke', 'ToggleTheme')
+        Invoke-Ui @('wait-for', 'Make room for a good idea.', '--root', 'MarkdownPreview', '-t', '5000')
+    }
+
+    Test-UI 'Keyboard mode switching works without dirtying the document' {
+        for ($cycle = 0; $cycle -lt 2; $cycle++) {
+            Invoke-Ui @('focus')
+            Invoke-Ui @('click', 'MarkdownPreview')
+            Invoke-Ui @('send-keys', 'ctrl+e', '--via', 'send-input')
+            Invoke-Ui @('wait-for', 'SourceEditor', '-t', '2000')
+            Invoke-Ui @('wait-for', 'SourceEditor', '-p', 'HasKeyboardFocus', '--value', 'True', '-t', '2000')
+            if ($cycle -eq 0) { Save-Screenshot '10-keyboard-editing.png' }
+            Invoke-Ui @('send-keys', 'ctrl+e', '--target', 'SourceEditor', '--via', 'send-input')
+            Invoke-Ui @('wait-for', 'SourceEditor', '--gone', '-t', '2000')
+            Invoke-Ui @('wait-for', 'SaveDocument', '-p', 'IsEnabled', '--value', 'False', '-t', '2000')
+            if ($cycle -eq 0) {
+                Invoke-Ui @('invoke', 'ToggleTheme')
+                Invoke-Ui @('wait-for', 'Make room for a good idea.', '--root', 'MarkdownPreview', '-t', '5000')
+                Invoke-Ui @('invoke', 'ToggleTheme')
+                Invoke-Ui @('wait-for', 'Make room for a good idea.', '--root', 'MarkdownPreview', '-t', '5000')
+            }
+        }
+        Save-Screenshot '11-keyboard-reading.png'
+    }
+
+    Test-UI 'Closing with unsaved edits can be cancelled without data loss' {
+        Invoke-Ui @('invoke', 'EditMode')
+        Invoke-Ui @('set-value', 'SourceEditor', 'temporary close check')
+        $inspection = Invoke-Ui @('inspect', '--interactive', '--json') | ConvertFrom-Json
+        $nativeClose = Get-Elements @($inspection.windows.elements) | Where-Object {
+            $_.automationId -eq 'Close' -and -not $_.className -and -not $_.isOffscreen
+        } | Select-Object -First 1
+        if (-not $nativeClose) { throw 'Native close control not found.' }
+        Invoke-Ui @('invoke', $nativeClose.selector)
+        Invoke-Ui @('wait-for', 'Close', '--class-name', 'Button', '-t', '3000')
+        Invoke-Ui @('invoke', 'Close', '--class-name', 'Button')
+        Invoke-Ui @('wait-for', 'SourceEditor', '--value', 'temporary close check', '-t', '3000')
+        Invoke-Ui @('set-value', 'SourceEditor', $original)
+        Invoke-Ui @('wait-for', 'SaveDocument', '-p', 'IsEnabled', '--value', 'False', '-t', '2000')
+        Invoke-Ui @('invoke', 'EditMode')
+    }
+
+    Test-UI 'Relative Markdown links navigate within the selected folder' {
+        Invoke-Ui @('invoke', 'A place for every thought', '--root', 'ContentsList', '--type', 'ListItem')
+        Invoke-DocumentLink 'the writing guide'
+        Invoke-Ui @('wait-for', 'DocumentName', '--value', 'Writing.md', '-t', '5000')
+        Invoke-Ui @('wait-for', 'The small writing guide', '--root', 'MarkdownPreview', '-t', '5000')
+        Invoke-DocumentLink 'Back to the welcome note'
+        Invoke-Ui @('wait-for', 'DocumentName', '--value', 'Welcome.md', '-t', '5000')
+        Invoke-Ui @('wait-for', 'Make room for a good idea.', '--root', 'MarkdownPreview', '-t', '5000')
+        Invoke-Ui @('hover', 'DocumentName')
+        Start-Sleep -Milliseconds 500
+        Invoke-Ui @('wait-for', "Preview couldn't load", '--gone', '-t', '2000')
+        Save-Screenshot '07-relative-links.png'
+    }
+
+    Test-UI 'Native folder picker loads a user-selected root' {
+        Open-TestFolder ([IO.Path]::GetDirectoryName($notePath))
+        Invoke-Ui @('invoke', 'Welcome.md', '--type', 'TreeItem')
+        Invoke-Ui @('wait-for', 'Make room for a good idea.', '--root', 'MarkdownPreview', '-t', '5000')
+    }
+} catch {
+    $results.Add(@{ name = 'Target setup / execution'; status = 'FAIL'; detail = "$_" })
+} finally {
+    try { Invoke-WinAppChecked @('ui', 'yield') | Out-Null }
+    catch { $results.Add(@{ name = 'Release workflow'; status = 'FAIL'; detail = "$_" }) }
+    $env:WINAPP_UI_WORKFLOW_ID = $previousWorkflowId
+}
+
+$failed = @($results | Where-Object status -eq 'FAIL').Count
+$report = [ordered]@{
+    target = 'local'; appPid = $AppPid
+    passed = $results.Count - $failed; failed = $failed
+    results = @($results.ToArray()); screenshots = @($screenshots.ToArray())
+}
+$report | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $ArtifactDirectory 'test-results.json') -Encoding utf8
+$report | ConvertTo-Json -Depth 8
+if ($failed) { exit 1 }

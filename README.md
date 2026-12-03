@@ -1,0 +1,206 @@
+<p align="center">
+  <img src="docs/assets/readme-hero.svg" alt="MarkDowner — Your Markdown. Beautifully in focus." width="1120">
+</p>
+
+<p align="center">
+  <strong>A quieter place to read, write, and connect your thoughts.</strong><br>
+  A native Windows Markdown reader and editor, built with C# and WinUI 3.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-Native-38BDF8?style=flat-square&amp;logo=windows&amp;logoColor=white" alt="Native Windows app">
+  <img src="https://img.shields.io/badge/WinUI-3-A78BFA?style=flat-square" alt="WinUI 3">
+  <img src="https://img.shields.io/badge/.NET-10-818CF8?style=flat-square&amp;logo=dotnet&amp;logoColor=white" alt=".NET 10">
+  <img src="https://img.shields.io/badge/Files-Local-34D399?style=flat-square" alt="Local files">
+</p>
+
+<p align="center">
+  <a href="#-a-workspace-that-stays-out-of-your-way">Features</a> ·
+  <a href="#-get-started">Get started</a> ·
+  <a href="#-make-yourself-at-home">Using MarkDowner</a> ·
+  <a href="#-built-for-your-files">Document handling</a> ·
+  <a href="#-under-the-hood">Development</a>
+</p>
+
+---
+
+## ✨ A workspace that stays out of your way
+
+Open a folder. Find your notes. Start reading.
+
+MarkDowner turns a folder of `.md` and `.markdown` files into a focused workspace:
+a nested explorer on the left, your document in the middle, and a navigable
+outline on the right. Reading is the default. Editing is one click away.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>📂 One folder, every note</h3>
+      Browse subfolders in a recursive tree, filter filenames, and collapse the
+      explorer when you want more room.
+    </td>
+    <td width="50%" valign="top">
+      <h3>📖 Read beautifully</h3>
+      Enjoy rendered Markdown with tables, task lists, emphasis, links, and
+      fenced code, with light and dark presentation.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>✍️ Write without the friction</h3>
+      Switch to source editing and use the toolbar for headings, bold, italic,
+      strikethrough, links, lists, quotes, and code blocks.
+    </td>
+    <td valign="top">
+      <h3>🧭 Find your place</h3>
+      Jump between headings with <strong>On this page</strong>. In edit mode,
+      selecting a heading moves the caret to its source line.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>💾 Keep your files yours</h3>
+      Work with ordinary files on disk. Save to the original document, preserve
+      its encoding and line endings, and get warned about external changes.
+    </td>
+    <td valign="top">
+      <h3>🎨 Native by design</h3>
+      Fluent controls, a theme-aware app icon, and app-level commands in the
+      title bar keep document actions with the document.
+    </td>
+  </tr>
+</table>
+
+## 🚀 Get started
+
+### What you need
+
+| Requirement | Details |
+| --- | --- |
+| **Windows** | Windows 10 version 1809 or later |
+| **.NET SDK** | .NET 10 |
+| **WinApp CLI** | Version 0.8 or later |
+| **WebView2** | Microsoft Edge WebView2 Runtime |
+| **Developer Mode** | Enabled for development package registration |
+
+### Launch the app
+
+From the workspace root:
+
+```powershell
+winapp run .\MarkDowner\MarkDowner.csproj --arch x64 -p Platform=x64 --detach --devtools off
+```
+
+The first run restores NuGet dependencies. A normal development build needs
+neither Visual Studio nor a cloud service.
+
+> [!IMPORTANT]
+> MarkDowner stays **packaged**. Launch through WinApp rather than running the
+> executable directly.
+
+Choose **Open folder** in the title bar to select your notes. To try the included
+example notebook, select this workspace's [`SampleNotes`](SampleNotes) folder.
+
+## 🪄 Make yourself at home
+
+| Action | How it works |
+| --- | --- |
+| **Open a workspace** | Use **Open folder** or **Ctrl+O**. Markdown files appear recursively without changing your folder structure. |
+| **Find a note** | Filter filenames in the explorer. Refresh after adding, removing, or renaming files outside the app. |
+| **Read or edit** | Use **Edit** or **Ctrl+E** to toggle modes, including when the rendered reader has focus. Formatting tools wrap selected text or insert a placeholder at the caret. |
+| **Save your work** | Use **Save** or **Ctrl+S**. An asterisk marks unsaved changes. |
+| **Jump to a section** | Select a heading in **On this page**. Use the contents button to show or hide the outline. |
+| **Make more space** | Hide the explorer with the folder-navigation button. |
+| **Position the reading page** | Toggle **Left-align reading page** in the document header. On places the page against the left edge; off restores the centred reading column. Your choice is kept as you browse documents during the session. Source editing is always left-aligned. |
+| **Change the mood** | Use the title-bar theme button to switch between light and dark. Native controls follow Windows contrast settings. |
+
+> [!TIP]
+> **Ctrl+O** opens your workspace, **Ctrl+E** switches modes, and **Ctrl+S** saves.
+> Those three shortcuts cover the everyday flow.
+
+Leaving a document, changing folders, or closing the window with unsaved edits
+prompts you to **save**, **discard**, or **cancel**.
+
+## 🛡️ Built for your files
+
+### Familiar formats, careful saves
+
+Rendering is powered by **Markdig**. UTF-8 documents, with or without a BOM,
+and BOM-marked Unicode files retain their encoding. Original line endings are
+preserved when saving.
+
+Before overwriting a file, MarkDowner checks for external modifications and
+prepares a replacement. If there is a conflict, your unsaved edits stay open.
+
+### A bounded document viewer
+
+| Supported | Restricted |
+| --- | --- |
+| Relative Markdown links within the selected root | Paths outside the root and linked/reparse-point entries |
+| Local PNG, JPEG, GIF, WebP, and SVG images within the root | Remote images |
+| HTTP/HTTPS links, opened in your browser after confirmation | Raw embedded HTML, document scripts, downloads, and browser permissions |
+
+<details>
+<summary><strong>Current limits and folder behaviour</strong></summary>
+
+- Rendered HTML is limited to roughly **2 MB** per document.
+- Local images are limited to **20 MB** each.
+- Folder scanning runs off the UI thread.
+- The explorer uses an in-memory tree, not filesystem watching or lazy expansion.
+  Refresh it to pick up external file changes.
+
+</details>
+
+## 🧩 Under the hood
+
+| Project | Responsibility |
+| --- | --- |
+| [`MarkDowner`](MarkDowner) | Packaged WinUI app, native window, document UI, and view model |
+| [`MarkDowner.Core`](MarkDowner.Core) | Markdown parsing, formatting, folder scanning, and persistence |
+| [`MarkDowner.Tests`](MarkDowner.Tests) | Focused non-UI tests |
+| [`SampleNotes`](SampleNotes) | Example nested notebook |
+| [`scripts`](scripts) | Desktop interaction checks |
+
+### Build and test
+
+```powershell
+dotnet build .\MarkDowner\MarkDowner.csproj -p:Platform=x64
+dotnet test .\MarkDowner.Tests\MarkDowner.Tests.csproj
+```
+
+### Desktop interaction checks
+
+On an unlocked local desktop, launch a **fresh app instance** with `--json` added
+to the WinApp command above. Take the returned `ProcessId` and run:
+
+```powershell
+.\scripts\ui-tests.ps1 -AppPid <ProcessId> -ArtifactDirectory <new-evidence-folder>
+```
+
+The batch creates an editable copy of `SampleNotes` in its evidence folder,
+exercises the native folder picker, and writes a JSON report and screenshots.
+Review the screenshots as well as the assertions.
+
+To repeat only relative-link navigation against an already-open sample, use
+a fresh evidence folder and add:
+
+```powershell
+-TestName 'Relative*'
+```
+
+<details>
+<summary><strong>App icon artwork</strong></summary>
+
+The supplied blue layered source artwork is preserved in
+[`MarkDowner/Assets/AppIcon.png`](MarkDowner/Assets/AppIcon.png).
+Its original colours and transparency are retained in the title bar; the
+executable and package include multi-resolution icons and light/dark taskbar
+variants.
+
+</details>
+
+---
+
+<p align="center">
+  <strong>One folder. Plain Markdown. A little more focus.</strong>
+</p>
