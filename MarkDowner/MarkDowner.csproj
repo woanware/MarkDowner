@@ -55,7 +55,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\MarkDowner.Core\MarkDowner.Core.csproj" />
-    <Content Include="..\SampleNotes\**\*" Link="Assets\SampleNotes\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!--

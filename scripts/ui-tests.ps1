@@ -113,10 +113,20 @@ try {
         Save-Screenshot '01-welcome.png'
     }
 
-    Test-UI 'Recursive sample folder opens in rendered view mode' {
-        $sampleRoot = Join-Path $ArtifactDirectory 'SampleNotes'
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\SampleNotes') -Destination $sampleRoot -Recurse
-        Open-TestFolder $sampleRoot
+    Test-UI 'Recursive test folder opens in rendered view mode' {
+        $testRoot = Join-Path $ArtifactDirectory 'TestWorkspace'
+        New-Item -ItemType Directory -Path (Join-Path $testRoot 'Guides\Projects') | Out-Null
+        $paragraphs = (1..24 | ForEach-Object {
+            "UI test paragraph $_. Verify rendering, scrolling and navigation.`r`n`r`n"
+        }) -join ''
+        [IO.File]::WriteAllText((Join-Path $testRoot 'Welcome.md'),
+            "# Make room for a good idea.`r`n`r`n" + $paragraphs +
+            "## A place for every thought`r`n`r`n[the writing guide](Guides/Writing.md)`r`n")
+        [IO.File]::WriteAllText((Join-Path $testRoot 'Guides\Writing.md'),
+            "# The small writing guide`r`n`r`n[Back to the welcome note](../Welcome.md)`r`n")
+        [IO.File]::WriteAllText((Join-Path $testRoot 'Guides\Projects\Ideas.md'),
+            "# Ideas for a quieter workspace`r`n`r`nNested Markdown test fixture.`r`n")
+        Open-TestFolder $testRoot
         Invoke-Ui @('invoke', 'Welcome.md', '--type', 'TreeItem')
         Invoke-Ui @('wait-for', 'DocumentName', '--value', 'Welcome.md', '-t', '8000')
         Invoke-Ui @('wait-for', 'Make room for a good idea.', '--root', 'MarkdownPreview', '-t', '8000')
@@ -244,7 +254,7 @@ try {
         Invoke-Ui @('invoke', 'SaveDocument')
         Invoke-Ui @('wait-for', 'StatusText', '--value', 'All changes saved', '-t', '3000')
         $saved = [IO.File]::ReadAllText($notePath)
-        if ($saved.ReplaceLineEndings("`n") -ne $original.ReplaceLineEndings("`n")) { throw 'Sample restore differs from original.' }
+        if ($saved.ReplaceLineEndings("`n") -ne $original.ReplaceLineEndings("`n")) { throw 'Test document restore differs from original.' }
         if ($saved -ne $original) { throw 'Saving changed the original line ending convention.' }
         Invoke-Ui @('invoke', 'EditMode')
     }

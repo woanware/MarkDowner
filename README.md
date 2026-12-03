@@ -98,8 +98,7 @@ neither Visual Studio nor a cloud service.
 > MarkDowner stays **packaged**. Launch through WinApp rather than running the
 > executable directly.
 
-Choose **Open folder** in the title bar to select your notes. To try the included
-example notebook, select this workspace's [`SampleNotes`](SampleNotes) folder.
+Choose **Open folder** in the title bar to select your own notes.
 
 ## 🪄 Make yourself at home
 
@@ -158,7 +157,6 @@ prepares a replacement. If there is a conflict, your unsaved edits stay open.
 | [`MarkDowner`](MarkDowner) | Packaged WinUI app, native window, document UI, and view model |
 | [`MarkDowner.Core`](MarkDowner.Core) | Markdown parsing, formatting, folder scanning, and persistence |
 | [`MarkDowner.Tests`](MarkDowner.Tests) | Focused non-UI tests |
-| [`SampleNotes`](SampleNotes) | Example nested notebook |
 | [`scripts`](scripts) | Desktop interaction checks |
 
 ### Build and test
@@ -167,6 +165,9 @@ prepares a replacement. If there is a conflict, your unsaved edits stay open.
 dotnet build .\MarkDowner\MarkDowner.csproj -p:Platform=x64
 dotnet test .\MarkDowner.Tests\MarkDowner.Tests.csproj
 ```
+
+Source Link is disabled because the SDK's GitHub provider currently rejects
+this repository's SHA-256 commit IDs.
 
 ### Desktop interaction checks
 
@@ -177,11 +178,11 @@ to the WinApp command above. Take the returned `ProcessId` and run:
 .\scripts\ui-tests.ps1 -AppPid <ProcessId> -ArtifactDirectory <new-evidence-folder>
 ```
 
-The batch creates an editable copy of `SampleNotes` in its evidence folder,
+The batch generates temporary Markdown test fixtures in its evidence folder,
 exercises the native folder picker, and writes a JSON report and screenshots.
 Review the screenshots as well as the assertions.
 
-To repeat only relative-link navigation against an already-open sample, use
+To repeat only relative-link navigation against the already-open test workspace, use
 a fresh evidence folder and add:
 
 ```powershell
@@ -190,6 +191,9 @@ a fresh evidence folder and add:
 
 <details>
 <summary><strong>App icon artwork</strong></summary>
+
+The [Editor](https://icons8.com/icon/ZjxmI7laHyrY/editor) icon is by
+[Icons8](https://icons8.com).
 
 The supplied blue layered source artwork is preserved in
 [`MarkDowner/Assets/AppIcon.png`](MarkDowner/Assets/AppIcon.png).
