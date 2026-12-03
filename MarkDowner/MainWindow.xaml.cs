@@ -30,7 +30,7 @@ public sealed partial class MainWindow : Window
         AppTitleBar.ActualThemeChanged += (_, _) => DispatcherQueue.TryEnqueue(UpdateTitleBarTheme);
         UpdateTitleBarTheme();
 
-        AppWindow.SetIcon(@"Assets\AppIcon.ico");
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
         AppWindow.Resize(new SizeInt32((int)(1360 * scale), (int)(860 * scale)));
         if (AppWindow.Presenter is OverlappedPresenter presenter)
