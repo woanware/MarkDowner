@@ -73,6 +73,17 @@ outline on the right. Reading is the default. Editing is one click away.
 
 ## 🚀 Get started
 
+### Install a release
+
+Download the Windows x64 `.msix` from [Releases](https://github.com/woanware/MarkDowner/releases)
+and open it to install. Release installers include .NET and Windows App SDK;
+the Microsoft Edge WebView2 Runtime is still required.
+
+If the signing certificate is self-signed, an administrator must first import
+the release's `MarkDowner-signing.cer` into **Local Machine > Trusted People**.
+Only trust certificates from a source you trust. A certificate issued by an
+already-trusted authority does not need this step.
+
 ### What you need
 
 | Requirement | Details |
@@ -168,6 +179,40 @@ dotnet test .\MarkDowner.Tests\MarkDowner.Tests.csproj
 
 Source Link is disabled because the SDK's GitHub provider currently rejects
 this repository's SHA-256 commit IDs.
+
+### Create a release
+
+The [Release workflow](.github/workflows/release.yml) builds and signs a Windows
+x64 installer, then creates a **draft** GitHub release with the installer, its
+public signing certificate, SHA-256 checksums, and generated release notes.
+It does not publish the release automatically.
+
+**One-time signing setup:** add these repository secrets under **Settings >
+Secrets and variables > Actions**:
+
+| Secret | Value |
+| --- | --- |
+| `MSIX_CERTIFICATE_BASE64` | Base64-encoded code-signing `.pfx`, including its private key |
+| `MSIX_CERTIFICATE_PASSWORD` | The PFX password |
+
+Use the same signing certificate for subsequent releases. Its subject must
+match the `Publisher` in `MarkDowner\Package.appxmanifest`, currently
+`CN=AppPublisher`. If you use your own publisher identity, update that manifest
+before the first release. Keep private keys out of the repository.
+
+To upload an existing PFX securely using GitHub CLI:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes('C:\secure\signing.pfx')) |
+    gh secret set MSIX_CERTIFICATE_BASE64 --repo woanware/MarkDowner
+gh secret set MSIX_CERTIFICATE_PASSWORD --repo woanware/MarkDowner
+```
+
+For each release, open **Actions > Release > Run workflow**, select **main**,
+and enter an increasing version such as `1.0.0` without a `v` prefix. The
+installer uses version `1.0.0.0`; the release tag is `v1.0.0` and targets the
+commit selected when the workflow starts. Existing tags and releases are never
+overwritten. Review the resulting draft under **Releases**, then publish it.
 
 ### Desktop interaction checks
 
