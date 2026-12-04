@@ -1,4 +1,7 @@
+using MarkDowner.Core;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Windowing;
 using System.Runtime.InteropServices;
@@ -42,12 +45,24 @@ public sealed partial class MainWindow : Window
         // Navigate the root frame to the main page on startup.
         RootFrame.Navigate(typeof(MainPage));
         page = (MainPage)RootFrame.Content;
+        foreach (var scheme in Enum.GetValues<ReaderScheme>())
+        {
+            var item = new RadioMenuFlyoutItem { Text = scheme.ToString(), GroupName = "MarkdownColours" };
+            item.Click += async (_, _) =>
+            {
+                await page.SetReaderSchemeAsync(scheme);
+                UpdateReaderSchemeMenu();
+            };
+            ReaderSchemeMenu.Items.Add(item);
+        }
+        UpdateReaderSchemeMenu();
         page.ViewModel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(page.ViewModel.IsBusy))
             {
                 OpenFolderButton.IsEnabled = !page.ViewModel.IsBusy;
                 ThemeButton.IsEnabled = !page.ViewModel.IsBusy;
+                ReaderSchemeButton.IsEnabled = !page.ViewModel.IsBusy;
             }
         };
     }
@@ -55,6 +70,14 @@ public sealed partial class MainWindow : Window
     private async void OpenFolder_Click(object sender, RoutedEventArgs e) => await page.OpenFolderAsync();
 
     private void Theme_Click(object sender, RoutedEventArgs e) => page.ToggleTheme();
+
+    private void UpdateReaderSchemeMenu()
+    {
+        var name = page.ActiveReaderScheme.ToString();
+        foreach (var item in ReaderSchemeMenu.Items.OfType<RadioMenuFlyoutItem>())
+            item.IsChecked = item.Text == name;
+        AutomationProperties.SetName(ReaderSchemeButton, $"Markdown colours: {name}");
+    }
 
     private void UpdateTitleBarTheme()
     {

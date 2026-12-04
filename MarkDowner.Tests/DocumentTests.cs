@@ -10,6 +10,29 @@ public sealed class DocumentTests : IDisposable
     public DocumentTests() => Directory.CreateDirectory(root);
 
     [Fact]
+    public void ReaderScheme_IsRestoredByANewInstanceWithoutOpeningANote()
+    {
+        var directory = Path.Combine(root, "preferences");
+        var firstRun = new ReaderPreferences(directory);
+        Assert.Equal(ReaderScheme.Classic, firstRun.Load());
+        Assert.False(Directory.Exists(directory));
+        firstRun.Save(ReaderScheme.Forest);
+        Assert.Equal(ReaderScheme.Forest, new ReaderPreferences(directory).Load());
+        firstRun.Save(ReaderScheme.Classic);
+        Assert.Equal(ReaderScheme.Classic, new ReaderPreferences(directory).Load());
+    }
+
+    [Fact]
+    public void ReaderScheme_UnknownPreferenceCanBeReplaced()
+    {
+        File.WriteAllText(Path.Combine(root, "reader-scheme.txt"), "ObsoletePalette");
+        var preferences = new ReaderPreferences(root);
+        Assert.Throws<InvalidDataException>(() => preferences.Load());
+        preferences.Save(ReaderScheme.Iris);
+        Assert.Equal(ReaderScheme.Iris, preferences.Load());
+    }
+
+    [Fact]
     public void Scan_PreservesNestedFoldersAndOnlyIncludesMarkdown()
     {
         Directory.CreateDirectory(Path.Combine(root, "Guides", "Deep"));

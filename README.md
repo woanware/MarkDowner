@@ -42,7 +42,7 @@ outline on the right. Reading is the default. Editing is one click away.
     <td width="50%" valign="top">
       <h3>📖 Read beautifully</h3>
       Enjoy rendered Markdown with tables, task lists, emphasis, links, and
-      fenced code, with light and dark presentation.
+      fenced code, with optional colour schemes for the rendered Markdown.
     </td>
   </tr>
   <tr>
@@ -122,6 +122,7 @@ Choose **Open folder** in the title bar to select your own notes.
 | **Jump to a section** | Select a heading in **On this page**. Use the contents button to show or hide the outline. |
 | **Make more space** | Hide the explorer with the folder-navigation button. |
 | **Position the reading page** | Toggle **Left-align reading page** in the document header. On places the page against the left edge; off restores the centred reading column. Your choice is kept as you browse documents during the session. Source editing is always left-aligned. |
+| **Colourise Markdown** | Choose **Markdown colours** in the title bar, even before opening a folder. Pick **Graphite**, **Ocean**, **Amber**, **Forest**, **Rose**, or **Iris**; **Classic** restores the original rendering. MarkDowner remembers your choice across folders and app restarts. Only rendered Markdown changes, not your files, editor or app theme. |
 | **Change the mood** | Use the title-bar theme button to switch between light and dark. Native controls follow Windows contrast settings. |
 
 > [!TIP]
@@ -189,8 +190,8 @@ repository secrets, or personal access token are needed; it uses GitHub's
 built-in workflow token. It does not publish the release automatically.
 
 For each release, open **Actions > Release > Run workflow**, select **main**,
-and enter an increasing version such as `1.0.0` without a `v` prefix. The
-release tag is `v1.0.0` and targets the
+and enter an increasing version such as `1.0.1` without a `v` prefix. The
+corresponding release tag (`v1.0.1` in this example) targets the
 commit selected when the workflow starts. Existing tags and releases are never
 overwritten. Review the resulting draft under **Releases**, then publish it.
 
@@ -199,7 +200,7 @@ To build the same portable output locally:
 ```powershell
 dotnet publish .\MarkDowner\MarkDowner.csproj --configuration Release --runtime win-x64 --self-contained true `
     -p:Platform=x64 -p:WindowsPackageType=None -p:WindowsAppSDKSelfContained=true -p:PublishTrimmed=false `
-    -p:Version=1.0.0 --output .\MarkDowner\bin\portable\win-x64
+    --output .\MarkDowner\bin\portable\win-x64
 ```
 
 Portable output is intentionally untrimmed to retain the runtime metadata used

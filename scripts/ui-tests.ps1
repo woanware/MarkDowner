@@ -77,6 +77,13 @@ function Get-PreviewHeading {
     $headings[0]
 }
 
+function Set-ReaderScheme([string]$Name) {
+    Invoke-Ui @('invoke', 'ReaderScheme')
+    Invoke-WinAppChecked @('ui','wait-for',$Name,'--type','MenuItem','-t','3000','-a',"$AppPid")
+    Invoke-WinAppChecked @('ui','invoke',$Name,'--type','MenuItem','-a',"$AppPid")
+    Invoke-Ui @('wait-for', 'ReaderScheme', '-p', 'Name', '--value', "Markdown colours: $Name", '-t', '3000')
+}
+
 function Open-TestFolder([string]$Path) {
     Invoke-Ui @('click', 'OpenFolder')
     Start-Sleep -Seconds 1
@@ -104,6 +111,7 @@ try {
         Invoke-Ui @('wait-for', 'Find a note', '--gone', '-t', '2000')
         Invoke-Ui @('wait-for', 'OpenFolder', '--root', 'AppTitleBar', '-t', '3000')
         Invoke-Ui @('wait-for', 'ToggleTheme', '--root', 'AppTitleBar', '-t', '3000')
+        Invoke-Ui @('wait-for', 'ReaderScheme', '--root', 'AppTitleBar', '-t', '3000')
         Invoke-Ui @('wait-for', 'SourceEditor', '--gone', '-t', '2000')
         $tree = Invoke-Ui @('inspect', '--interactive', '--json') | ConvertFrom-Json
         $controls = @(Get-Elements @($tree.windows.elements) | Where-Object { $_.className -eq 'Button' -or $_.className -eq 'TextBox' })
@@ -120,7 +128,8 @@ try {
             "UI test paragraph $_. Verify rendering, scrolling and navigation.`r`n`r`n"
         }) -join ''
         [IO.File]::WriteAllText((Join-Path $testRoot 'Welcome.md'),
-            "# Make room for a good idea.`r`n`r`n" + $paragraphs +
+            "# Make room for a good idea.`r`n`r`n> **Overview** - Read, edit and organise local Markdown notes.`r`n`r`n" +
+            "See the [writing guide](Guides/Writing.md) for an ``inline code`` example.`r`n`r`n" + $paragraphs +
             "## A place for every thought`r`n`r`n[the writing guide](Guides/Writing.md)`r`n")
         [IO.File]::WriteAllText((Join-Path $testRoot 'Guides\Writing.md'),
             "# The small writing guide`r`n`r`n[Back to the welcome note](../Welcome.md)`r`n")
@@ -257,6 +266,39 @@ try {
         if ($saved.ReplaceLineEndings("`n") -ne $original.ReplaceLineEndings("`n")) { throw 'Test document restore differs from original.' }
         if ($saved -ne $original) { throw 'Saving changed the original line ending convention.' }
         Invoke-Ui @('invoke', 'EditMode')
+    }
+
+    Test-UI 'Markdown colour schemes preserve the note and reading position' {
+        $button = Invoke-Ui @('get-property', 'ReaderScheme', '--root', 'AppTitleBar', '-p', 'Name', '--json') | ConvertFrom-Json
+        if ($button.properties.Name -notmatch '^Markdown colours: (\w+)$') { throw 'No active Markdown scheme reported.' }
+        $previousScheme = $Matches[1]
+        Invoke-Ui @('invoke', 'EditMode')
+        Invoke-Ui @('wait-for', 'SourceEditor', '-t', '2000')
+        $source = Read-Text 'SourceEditor'
+        Invoke-Ui @('invoke', 'EditMode')
+        try {
+            foreach ($name in 'Graphite','Ocean','Amber','Forest','Rose','Iris') {
+                Set-ReaderScheme $name
+                Invoke-Ui @('wait-for', 'Make room for a good idea.', '--root', 'MarkdownPreview', '-t', '3000')
+                Invoke-Ui @('wait-for', 'SaveDocument', '-p', 'IsEnabled', '--value', 'False', '-t', '2000')
+                Save-Screenshot "scheme-$name.png"
+            }
+            Invoke-Ui @('invoke', 'A place for every thought', '--root', 'ContentsList', '--type', 'ListItem')
+            Set-ReaderScheme 'Graphite'
+            $section = Invoke-Ui @('inspect', 'MarkdownPreview', '--depth', '16', '--json') | ConvertFrom-Json
+            $visible = Get-Elements @($section.windows.elements) | Where-Object {
+                $_.automationId -eq 'a-place-for-every-thought' -and -not $_.isOffscreen
+            }
+            if (-not $visible) { throw 'Changing scheme lost the current reading position.' }
+            Invoke-Ui @('invoke', 'EditMode')
+            Invoke-Ui @('wait-for', 'SourceEditor', '-t', '2000')
+            Set-ReaderScheme 'Rose'
+            if ((Read-Text 'SourceEditor') -cne $source) {
+                throw 'Changing the reading palette modified the Markdown source.'
+            }
+            Invoke-Ui @('invoke', 'EditMode')
+            Invoke-Ui @('wait-for', 'ReaderScheme', '-p', 'Name', '--value', 'Markdown colours: Rose', '-t', '2000')
+        } finally { Set-ReaderScheme $previousScheme }
     }
 
     Test-UI 'Both light and dark document themes are usable' {

@@ -1,5 +1,6 @@
 <Project>
   <PropertyGroup>
+    <VersionPrefix>1.0.1</VersionPrefix>
     <!-- The SDK's GitHub Source Link provider currently rejects SHA-256 commit IDs. -->
     <EnableSourceLink>false</EnableSourceLink>
   </PropertyGroup>

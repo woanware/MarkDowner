@@ -25,6 +25,9 @@ public sealed partial class MainPage : Page
     private string? trustedPreviewAddress;
     private ulong previewNavigationId;
     private ThemeSettings? themeSettings;
+    private readonly ReaderPreferences preferences = new(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarkDowner"));
+    internal ReaderScheme ActiveReaderScheme { get; private set; } = ReaderScheme.Classic;
     private KeyboardHookProcedure? keyboardHookProcedure;
     private nint keyboardHook;
     private readonly DispatcherTimer outlineTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
@@ -34,6 +37,11 @@ public sealed partial class MainPage : Page
     public MainPage()
     {
         InitializeComponent();
+        try { ActiveReaderScheme = preferences.Load(); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            ShowError("Couldn't load Markdown colours", ex.Message);
+        }
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         outlineTimer.Tick += (_, _) =>
         {
@@ -422,7 +430,7 @@ public sealed partial class MainPage : Page
         if (!viewerReady)
             throw new InvalidOperationException("The Markdown preview isn't available. Check that Microsoft Edge WebView2 Runtime is installed, then restart MarkDowner.");
         var html = PreviewPage.Build(rendered, ViewModel.RootPath, path, ActualTheme == ElementTheme.Dark,
-            themeSettings?.HighContrast == true, ViewModel.LeftAlignPreview);
+            themeSettings?.HighContrast == true, ViewModel.LeftAlignPreview, ActiveReaderScheme);
         if (Encoding.UTF8.GetByteCount(html) > 1_900_000)
             throw new IOException("This document is too large for the preview (approximately 2 MB of rendered HTML). It has not been changed.");
         trustedPreviewAddress = "data:text/html;charset=utf-8;base64," +
@@ -585,6 +593,14 @@ public sealed partial class MainPage : Page
         ExplorerColumn.Width = new GridLength(ViewModel.ShowExplorer ? (ActualWidth < 1000 ? 216 : 264) : 0);
         ContentsColumn.Width = new GridLength(ViewModel.ShowContents ? (ActualWidth < 1000 ? 180 : 236) : 0);
     }
+
+    internal Task SetReaderSchemeAsync(ReaderScheme scheme) => RunAsync(async () =>
+    {
+        preferences.Save(scheme);
+        ActiveReaderScheme = scheme;
+        if (viewerReady && ViewModel.HasDocument && !ViewModel.IsEditing)
+            await Preview.CoreWebView2.ExecuteScriptAsync(PreviewPage.SchemeScript(scheme));
+    });
 
     internal void ToggleTheme()
     {
