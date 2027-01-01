@@ -96,6 +96,26 @@ function Open-TestFolder([string]$Path) {
     Invoke-Ui @('wait-for', 'StatusText', '--value', 'Folder opened', '-t', '8000')
 }
 
+function Invoke-PdfPicker([string]$Destination) {
+    Invoke-Ui @('invoke', 'ExportPdf')
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $windows = Invoke-WinAppChecked @('ui','list-windows','-a',"$AppPid",'--json') | ConvertFrom-Json
+        $picker = @($windows | Where-Object { "$($_.ownerHwnd)" -eq "$hwnd" -and $_.title -eq 'Export PDF' })
+        if ($picker.Count -eq 1) { break }
+        Start-Sleep -Milliseconds 100
+    } while ($timer.Elapsed.TotalSeconds -lt 5)
+    if ($picker.Count -ne 1) { throw 'Expected one PDF save picker owned by the test window.' }
+    $dialog = [string]$picker[0].hwnd
+    if (-not $Destination) {
+        Invoke-WinAppChecked @('ui','invoke','2','--type','Button','-w',$dialog)
+        return
+    }
+    if (Test-Path -LiteralPath $Destination) { throw "Test output already exists: $Destination" }
+    Invoke-WinAppChecked @('ui','set-value','1001',$Destination,'--type','Edit','-w',$dialog)
+    Invoke-WinAppChecked @('ui','invoke','1','--type','Button','-w',$dialog)
+}
+
 try {
     $ArtifactDirectory = [IO.Path]::GetFullPath($ArtifactDirectory)
     New-Item -ItemType Directory -Force -Path $ArtifactDirectory | Out-Null
@@ -113,6 +133,7 @@ try {
         Invoke-Ui @('wait-for', 'ToggleTheme', '--root', 'AppTitleBar', '-t', '3000')
         Invoke-Ui @('wait-for', 'ReaderScheme', '--root', 'AppTitleBar', '-t', '3000')
         Invoke-Ui @('wait-for', 'SourceEditor', '--gone', '-t', '2000')
+        Invoke-Ui @('wait-for', 'ExportPdf', '--gone', '-t', '2000')
         $tree = Invoke-Ui @('inspect', '--interactive', '--json') | ConvertFrom-Json
         $controls = @(Get-Elements @($tree.windows.elements) | Where-Object { $_.className -eq 'Button' -or $_.className -eq 'TextBox' })
         if ($controls.Count -lt 5) { throw 'Too few controls to audit.' }
@@ -149,6 +170,38 @@ try {
         $script:notePath = $note.automationId
         $script:original = [IO.File]::ReadAllText($notePath)
         Save-Screenshot '02-reading.png'
+    }
+
+    Test-UI 'PDF export includes unsaved edits without saving the note or leaving edit mode' {
+        $fixture = Join-Path $ArtifactDirectory 'TestWorkspace\Welcome.md'
+        Invoke-Ui @('wait-for', $fixture, '--root', 'FileTree', '-t', '3000')
+        Invoke-Ui @('wait-for', 'DocumentName', '--value', 'Welcome.md', '-t', '2000')
+        Invoke-Ui @('wait-for', 'SaveDocument', '-p', 'IsEnabled', '--value', 'False', '-t', '2000')
+        $hash = (Get-FileHash -LiteralPath $fixture).Hash
+        Invoke-Ui @('invoke', 'EditMode')
+        $source = Read-Text 'SourceEditor'
+        $draftLink = 'https://example.invalid/unsaved-pdf-test'
+        $draft = "# Unpublished PDF heading`r`n`r`n**Draft body** for export. [Draft link]($draftLink)"
+        try {
+            Invoke-Ui @('set-value', 'SourceEditor', $draft)
+            Invoke-PdfPicker
+            Invoke-Ui @('wait-for', 'StatusText', '--value', 'Unsaved changes', '-t', '3000')
+            Invoke-Ui @('wait-for', 'OpenFolder', '-p', 'IsEnabled', '--value', 'True', '-t', '3000')
+            $pdf = Join-Path $ArtifactDirectory 'unsaved-draft.pdf'
+            Invoke-PdfPicker $pdf
+            Invoke-Ui @('wait-for', 'StatusText', '--value', 'Exported unsaved-draft.pdf / unsaved changes', '-t', '10000')
+            Invoke-Ui @('wait-for', 'SaveDocument', '-p', 'IsEnabled', '--value', 'True', '-t', '2000')
+            if ((Read-Text 'SourceEditor').ReplaceLineEndings() -cne $draft.ReplaceLineEndings()) { throw 'Export changed the editor text.' }
+            if ((Get-FileHash -LiteralPath $fixture).Hash -ne $hash) { throw 'Export wrote to the Markdown file.' }
+            $pdfData = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($pdf))
+            if (-not $pdfData.StartsWith('%PDF-') -or -not $pdfData.Contains($draftLink)) {
+                throw 'Expected a PDF with the link annotation from the unsaved draft, not the previous preview.'
+            }
+        } finally {
+            Invoke-Ui @('set-value', 'SourceEditor', $source)
+            Invoke-Ui @('wait-for', 'SaveDocument', '-p', 'IsEnabled', '--value', 'False', '-t', '3000')
+            Invoke-Ui @('invoke', 'EditMode')
+        }
     }
 
     Test-UI 'Reading page switches between centred and left-aligned without changing the document' {

@@ -15,11 +15,12 @@ internal static class PreviewPage
         var segments = relative.Split(Path.DirectorySeparatorChar).Select(Uri.EscapeDataString);
         var baseUri = $"https://{Host}/{string.Join("/", segments)}";
         const string contrast = "--paper:Canvas;--text:CanvasText;--muted:CanvasText;--line:CanvasText;--soft:Canvas;--accent:LinkText";
+        const string lightPalette = "color-scheme:light;--paper:#ffffff;--text:#282830;--muted:#72727d;--line:#e6e6ec;--soft:#f5f5f8;--accent:#4b61b8";
         var palette = highContrast
             ? $"color-scheme:light dark;{contrast}"
             : dark
                 ? "color-scheme:dark;--paper:#202020;--text:#e8e8e8;--muted:#a9a9ad;--line:#39393c;--soft:#29292c;--accent:#a9bfff"
-                : "color-scheme:light;--paper:#ffffff;--text:#282830;--muted:#72727d;--line:#e6e6ec;--soft:#f5f5f8;--accent:#4b61b8";
+                : lightPalette;
 
         return $$"""
             <!doctype html>
@@ -59,6 +60,16 @@ internal static class PreviewPage
             :focus-visible { outline:2px solid var(--accent); outline-offset:4px }
             @media(max-width:600px) { body { padding:18px 24px 70px } h1 { font-size:2em } }
             @media(forced-colors:active) { :root { {{contrast}} } }
+            @media print {
+                :root { {{lightPalette}}; print-color-adjust:exact }
+                {{(highContrast ? "" : SchemeRules(false))}}
+                body { max-width:none; margin:0; padding:0; font-size:11pt; line-height:1.55 }
+                h1,h2,h3,h4,h5,h6 { break-after:avoid }
+                pre { white-space:pre-wrap; overflow:visible }
+                table { display:table; width:100%; overflow:visible }
+                thead { display:table-header-group }
+                tr,img { break-inside:avoid }
+            }
             </style></head><body class="{{(leftAligned ? "left-aligned" : "")}}"><main>{{document.Html}}</main></body></html>
             """;
     }

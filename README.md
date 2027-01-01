@@ -119,6 +119,7 @@ Choose **Open folder** in the title bar to select your own notes.
 | **Find a note** | Filter filenames in the explorer. Refresh after adding, removing, or renaming files outside the app. |
 | **Read or edit** | Use **Edit** or **Ctrl+E** to toggle modes, including when the rendered reader has focus. Formatting tools wrap selected text or insert a placeholder at the caret. |
 | **Save your work** | Use **Save** or **Ctrl+S**. An asterisk marks unsaved changes. |
+| **Export a PDF** | In reading or editing mode, choose **Export PDF** in the document toolbar and pick a filename. The PDF uses your Markdown colours on white pages. Unsaved edits are included without saving or changing the `.md` file. |
 | **Jump to a section** | Select a heading in **On this page**. Use the contents button to show or hide the outline. |
 | **Make more space** | Hide the explorer with the folder-navigation button. |
 | **Position the reading page** | Toggle **Left-align reading page** in the document header. On places the page against the left edge; off restores the centred reading column. Your choice is kept as you browse documents during the session. Source editing is always left-aligned. |
@@ -190,8 +191,8 @@ repository secrets, or personal access token are needed; it uses GitHub's
 built-in workflow token. It does not publish the release automatically.
 
 For each release, open **Actions > Release > Run workflow**, select **main**,
-and enter an increasing version such as `1.0.1` without a `v` prefix. The
-corresponding release tag (`v1.0.1` in this example) targets the
+and enter an increasing version such as `1.0.2` without a `v` prefix. The
+corresponding release tag (`v1.0.2` in this example) targets the
 commit selected when the workflow starts. Existing tags and releases are never
 overwritten. Review the resulting draft under **Releases**, then publish it.
 

@@ -24,6 +24,7 @@ public sealed partial class MainPage : Page
     private string? pendingAnchor;
     private string? trustedPreviewAddress;
     private ulong previewNavigationId;
+    private TaskCompletionSource<bool>? previewLoaded;
     private ThemeSettings? themeSettings;
     private readonly ReaderPreferences preferences = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MarkDowner"));
@@ -79,7 +80,10 @@ public sealed partial class MainPage : Page
             core.WebResourceRequested += Preview_WebResourceRequested;
             core.NavigationCompleted += Preview_NavigationCompleted;
             core.ProcessFailed += (_, args) =>
+            {
+                previewLoaded?.TrySetResult(false);
                 ShowError("Preview stopped", $"The Markdown viewer stopped ({args.ProcessFailedKind}). Save your edits and restart MarkDowner.");
+            };
             viewerReady = true;
             // WebView2 consumes keyboard input before XAML. Intercept only this app's UI thread.
             keyboardHookProcedure = KeyboardShortcut;
@@ -294,6 +298,53 @@ public sealed partial class MainPage : Page
 
     private async void Save_Click(object sender, RoutedEventArgs e) => await RunAsync(SaveDocumentAsync);
 
+    private async void ExportPdf_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        if (currentFile is null)
+            return;
+        var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(App.Window.AppWindow.Id)
+        {
+            Title = "Export PDF",
+            SuggestedFileName = Path.GetFileNameWithoutExtension(currentFile.Path),
+            SuggestedStartFolder = Path.GetDirectoryName(currentFile.Path),
+            DefaultFileExtension = ".pdf",
+            ShowOverwritePrompt = true
+        };
+        picker.FileTypeChoices.Add("PDF document", [".pdf"]);
+        var destination = await picker.PickSaveFileAsync();
+        if (destination is null)
+            return;
+        if (!Path.GetExtension(destination.Path).Equals(".pdf", StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Choose a filename ending in .pdf. No file was exported.");
+
+        if (ViewModel.IsEditing)
+        {
+            var source = ViewModel.SourceText;
+            NavigatePreview(await Task.Run(() => MarkdownDocument.Render(source)), currentFile.Path);
+        }
+        try
+        {
+            if (previewLoaded is null || !await previewLoaded.Task.WaitAsync(TimeSpan.FromSeconds(30)))
+                throw new IOException("The document preview couldn't load. No PDF was exported.");
+        }
+        catch (TimeoutException ex) { throw new IOException("The document preview didn't finish loading. Try exporting again.", ex); }
+
+        var core = Preview.CoreWebView2;
+        var settings = core.Environment.CreatePrintSettings();
+        settings.ShouldPrintBackgrounds = true;
+        settings.ShouldPrintHeaderAndFooter = false;
+        // Replace an existing PDF only after WebView2 has finished writing the new one.
+        var temporary = Path.Combine(Path.GetDirectoryName(destination.Path)!, $"{Guid.NewGuid():N}.pdf");
+        try
+        {
+            if (!await core.PrintToPdfAsync(temporary, settings))
+                throw new IOException("WebView2 couldn't export this document to PDF.");
+            File.Move(temporary, destination.Path, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
+        ViewModel.Status = $"Exported {Path.GetFileName(destination.Path)}" + (ViewModel.IsDirty ? " / unsaved changes" : "");
+    });
+
     private async Task SaveDocumentAsync()
     {
         if (currentFile is null || !ViewModel.IsDirty)
@@ -435,6 +486,8 @@ public sealed partial class MainPage : Page
             throw new IOException("This document is too large for the preview (approximately 2 MB of rendered HTML). It has not been changed.");
         trustedPreviewAddress = "data:text/html;charset=utf-8;base64," +
             Convert.ToBase64String(Encoding.UTF8.GetBytes(html));
+        previewNavigationId = 0;
+        previewLoaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Preview.CoreWebView2.Navigate(trustedPreviewAddress);
     }
 
@@ -494,6 +547,7 @@ public sealed partial class MainPage : Page
     {
         if (args.NavigationId != previewNavigationId)
             return;
+        previewLoaded?.TrySetResult(args.IsSuccess);
         if (!args.IsSuccess)
             ShowError("Preview couldn't load", args.WebErrorStatus.ToString());
         else if (pendingAnchor is { Length: > 0 } anchor)

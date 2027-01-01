@@ -133,6 +133,9 @@
                                     ToolTipService.ToolTip="Save (Ctrl+S)">
                                 <FontIcon Glyph="&#xE74E;" FontSize="16" />
                             </Button>
+                            <Button Click="ExportPdf_Click" Style="{StaticResource ChromeButton}" Content="Export PDF"
+                                    AutomationProperties.AutomationId="ExportPdf" AutomationProperties.Name="Export PDF"
+                                    ToolTipService.ToolTip="Export this document as a PDF" />
                             <ToggleButton IsChecked="{x:Bind ViewModel.LeftAlignPreview, Mode=TwoWay}" Click="PreviewAlignment_Click"
                                           Visibility="{x:Bind local:MainPage.Hidden(ViewModel.IsEditing), Mode=OneWay}"
                                           AutomationProperties.AutomationId="LeftAlignPreview" AutomationProperties.Name="Left-align reading page"
