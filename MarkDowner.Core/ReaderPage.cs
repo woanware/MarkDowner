@@ -1,19 +1,16 @@
 using System.Net;
-using System.Text.Json;
-using MarkDowner.Core;
 
-namespace MarkDowner;
+namespace MarkDowner.Core;
 
-internal static class PreviewPage
+public static class ReaderPage
 {
     public const string Host = "markdowner.local";
 
-    public static string Build(RenderedDocument document, string root, string path, bool dark, bool highContrast,
-        bool leftAligned, ReaderScheme scheme)
+    internal static string Build(string content, string title, bool dark, bool highContrast,
+        bool leftAligned, ReaderScheme scheme, string? previewBase = null)
     {
-        var relative = Path.GetRelativePath(root, path);
-        var segments = relative.Split(Path.DirectorySeparatorChar).Select(Uri.EscapeDataString);
-        var baseUri = $"https://{Host}/{string.Join("/", segments)}";
+        var resources = previewBase is null ? "img-src data:; base-uri 'none'" : $"img-src https://{Host} data:; base-uri https://{Host}";
+        var baseTag = previewBase is null ? "" : $"<base href=\"{WebUtility.HtmlEncode(previewBase)}\">";
         const string contrast = "--paper:Canvas;--text:CanvasText;--muted:CanvasText;--line:CanvasText;--soft:Canvas;--accent:LinkText";
         const string lightPalette = "color-scheme:light;--paper:#ffffff;--text:#282830;--muted:#72727d;--line:#e6e6ec;--soft:#f5f5f8;--accent:#4b61b8";
         var palette = highContrast
@@ -26,9 +23,9 @@ internal static class PreviewPage
             <!doctype html>
             <html lang="en" data-scheme="{{scheme}}"><head><meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https://{{Host}} data:; base-uri https://{{Host}}; form-action 'none'">
-            <base href="{{WebUtility.HtmlEncode(baseUri)}}">
-            <title>{{WebUtility.HtmlEncode(Path.GetFileName(path))}}</title>
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; {{resources}}; form-action 'none'">
+            {{baseTag}}
+            <title>{{WebUtility.HtmlEncode(title)}}</title>
             <style>
             :root { {{palette}} }
             @media (forced-colors:none) { {{(highContrast ? "" : SchemeRules(dark))}} }
@@ -36,6 +33,8 @@ internal static class PreviewPage
             html { scroll-padding-top:32px; background:var(--paper); color:var(--text) }
             body { max-width:860px; padding:24px 44px 100px; margin:auto; font:16px/1.85 "Segoe UI Variable","Segoe UI",sans-serif; overflow-wrap:anywhere }
             body.left-aligned { margin-left:0 }
+            nav details { border-bottom:1px solid var(--line); padding-bottom:1em; margin-bottom:1.5em }
+            nav summary { color:var(--heading,inherit); font-weight:600; cursor:pointer }
             h1,h2,h3,h4,h5,h6 { color:var(--heading,inherit); line-height:1.35; font-weight:650; letter-spacing:-.025em; scroll-margin-top:32px }
             h1 { font-size:2.4em; margin:.4em 0 .7em }
             h2 { font-size:1.6em; margin:1.9em 0 .65em; padding-bottom:.4em; border-bottom:1px solid var(--line) }
@@ -70,7 +69,7 @@ internal static class PreviewPage
                 thead { display:table-header-group }
                 tr,img { break-inside:avoid }
             }
-            </style></head><body class="{{(leftAligned ? "left-aligned" : "")}}"><main>{{document.Html}}</main></body></html>
+            </style></head><body class="{{(leftAligned ? "left-aligned" : "")}}"><main>{{content}}</main></body></html>
             """;
     }
 
@@ -92,11 +91,12 @@ internal static class PreviewPage
           [data-scheme=Iris] { --heading:#51427f;--accent:#4b4695;--code:#285f74;--quote-edge:#664488;--quote-fill:#f0ebf9;--quote-text:var(--text) }
           """;
 
-    public static string SchemeScript(ReaderScheme scheme) => $"document.documentElement.dataset.scheme = '{scheme}'";
-
-    public static string AlignmentScript(bool leftAligned) =>
-        $"document.body.classList.toggle('left-aligned', {(leftAligned ? "true" : "false")})";
-
-    public static string ScrollScript(string id) =>
-        $"document.getElementById({JsonSerializer.Serialize(id)})?.scrollIntoView({{block:'start'}})";
+    public static string Preview(RenderedDocument document, string root, string path, bool dark, bool highContrast,
+        bool leftAligned, ReaderScheme scheme)
+    {
+        var relative = Path.GetRelativePath(root, path);
+        var segments = relative.Split(Path.DirectorySeparatorChar).Select(Uri.EscapeDataString);
+        return Build(document.Html, Path.GetFileName(path), dark, highContrast, leftAligned, scheme,
+            $"https://{Host}/{string.Join("/", segments)}");
+    }
 }

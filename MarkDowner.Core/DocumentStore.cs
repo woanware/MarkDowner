@@ -19,6 +19,31 @@ public static class DocumentStore
         return new FolderScan(ReadDirectory(Path.GetFullPath(root), warnings), warnings);
     }
 
+    public static FolderScan SelectFiles(IEnumerable<string> paths)
+    {
+        var files = new List<DocumentNode>();
+        var warnings = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
+        {
+            try
+            {
+                if (!Path.IsPathFullyQualified(path) || !IsMarkdown(path))
+                    throw new IOException("Choose a local .md or .markdown file.");
+                var full = ResolveInsideRoot(Path.GetPathRoot(path)!, path);
+                if ((File.GetAttributes(full) & FileAttributes.Directory) != 0)
+                    throw new IOException("Choose a Markdown file, not a folder.");
+                if (seen.Add(full))
+                    files.Add(new(Path.GetFileName(full), full, false, []));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                warnings.Add($"{Path.GetFileName(path)}: {ex.Message}");
+            }
+        }
+        return new(files, warnings);
+    }
+
     private static IReadOnlyList<DocumentNode> ReadDirectory(string path, List<string> warnings)
     {
         var nodes = new List<DocumentNode>();

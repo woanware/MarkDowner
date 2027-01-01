@@ -96,16 +96,19 @@ function Open-TestFolder([string]$Path) {
     Invoke-Ui @('wait-for', 'StatusText', '--value', 'Folder opened', '-t', '8000')
 }
 
-function Invoke-PdfPicker([string]$Destination) {
-    Invoke-Ui @('invoke', 'ExportPdf')
+function Invoke-ExportPicker([string]$Format, [string]$Destination) {
+    $title = switch ($Format) { 'Word' { 'Export Word document' } 'Html' { 'Export HTML' } 'Pdf' { 'Export PDF' } default { throw "Unknown export format: $Format" } }
+    Invoke-Ui @('invoke', 'ExportDocument')
+    Invoke-WinAppChecked @('ui','wait-for',"Export$Format",'--type','MenuItem','-t','3000','-a',"$AppPid")
+    Invoke-WinAppChecked @('ui','invoke',"Export$Format",'--type','MenuItem','-a',"$AppPid")
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         $windows = Invoke-WinAppChecked @('ui','list-windows','-a',"$AppPid",'--json') | ConvertFrom-Json
-        $picker = @($windows | Where-Object { "$($_.ownerHwnd)" -eq "$hwnd" -and $_.title -eq 'Export PDF' })
+        $picker = @($windows | Where-Object { "$($_.ownerHwnd)" -eq "$hwnd" -and $_.title -eq $title })
         if ($picker.Count -eq 1) { break }
         Start-Sleep -Milliseconds 100
     } while ($timer.Elapsed.TotalSeconds -lt 5)
-    if ($picker.Count -ne 1) { throw 'Expected one PDF save picker owned by the test window.' }
+    if ($picker.Count -ne 1) { throw "Expected one '$title' picker owned by the test window." }
     $dialog = [string]$picker[0].hwnd
     if (-not $Destination) {
         Invoke-WinAppChecked @('ui','invoke','2','--type','Button','-w',$dialog)
@@ -133,7 +136,7 @@ try {
         Invoke-Ui @('wait-for', 'ToggleTheme', '--root', 'AppTitleBar', '-t', '3000')
         Invoke-Ui @('wait-for', 'ReaderScheme', '--root', 'AppTitleBar', '-t', '3000')
         Invoke-Ui @('wait-for', 'SourceEditor', '--gone', '-t', '2000')
-        Invoke-Ui @('wait-for', 'ExportPdf', '--gone', '-t', '2000')
+        Invoke-Ui @('wait-for', 'ExportDocument', '--gone', '-t', '2000')
         $tree = Invoke-Ui @('inspect', '--interactive', '--json') | ConvertFrom-Json
         $controls = @(Get-Elements @($tree.windows.elements) | Where-Object { $_.className -eq 'Button' -or $_.className -eq 'TextBox' })
         if ($controls.Count -lt 5) { throw 'Too few controls to audit.' }
@@ -172,7 +175,7 @@ try {
         Save-Screenshot '02-reading.png'
     }
 
-    Test-UI 'PDF export includes unsaved edits without saving the note or leaving edit mode' {
+    Test-UI 'PDF, Word and HTML export include unsaved edits without saving the note or leaving edit mode' {
         $fixture = Join-Path $ArtifactDirectory 'TestWorkspace\Welcome.md'
         Invoke-Ui @('wait-for', $fixture, '--root', 'FileTree', '-t', '3000')
         Invoke-Ui @('wait-for', 'DocumentName', '--value', 'Welcome.md', '-t', '2000')
@@ -181,15 +184,34 @@ try {
         Invoke-Ui @('invoke', 'EditMode')
         $source = Read-Text 'SourceEditor'
         $draftLink = 'https://example.invalid/unsaved-pdf-test'
-        $draft = "# Unpublished PDF heading`r`n`r`n**Draft body** for export. [Draft link]($draftLink)"
+        $imageName = "export-$([guid]::NewGuid().ToString('N')).svg"
+        $imagePath = Join-Path (Split-Path $fixture) $imageName
+        $draft = "# Unpublished PDF heading`r`n`r`n**Draft body** for export. [Draft link]($draftLink)`r`n`r`n## Illustration`r`n`r`n![Diagram]($imageName)"
         try {
+            [IO.File]::WriteAllText($imagePath, '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6" fill="blue"/></svg>')
             Invoke-Ui @('set-value', 'SourceEditor', $draft)
-            Invoke-PdfPicker
+            Invoke-ExportPicker Pdf
             Invoke-Ui @('wait-for', 'StatusText', '--value', 'Unsaved changes', '-t', '3000')
             Invoke-Ui @('wait-for', 'OpenFolder', '-p', 'IsEnabled', '--value', 'True', '-t', '3000')
             $pdf = Join-Path $ArtifactDirectory 'unsaved-draft.pdf'
-            Invoke-PdfPicker $pdf
+            Invoke-ExportPicker Pdf $pdf
             Invoke-Ui @('wait-for', 'StatusText', '--value', 'Exported unsaved-draft.pdf / unsaved changes', '-t', '10000')
+            $word = Join-Path $ArtifactDirectory 'unsaved-draft.docx'
+            Invoke-ExportPicker Word $word
+            Invoke-Ui @('wait-for', 'StatusText', '--value', 'Exported unsaved-draft.docx / unsaved changes', '-t', '10000')
+            $package = [IO.Compression.ZipFile]::OpenRead($word)
+            try {
+                $reader = [IO.StreamReader]::new($package.GetEntry('word/document.xml').Open())
+                try { $document = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+                if ($document.DocumentElement.InnerText -notlike '*Unpublished PDF heading*') { throw 'The Word document does not contain the draft heading.' }
+            } finally { $package.Dispose() }
+            $html = Join-Path $ArtifactDirectory 'unsaved-draft.html'
+            Invoke-ExportPicker Html $html
+            Invoke-Ui @('wait-for', 'StatusText', '--value', 'Exported unsaved-draft.html / unsaved changes', '-t', '10000')
+            $page = [IO.File]::ReadAllText($html)
+            if (-not ($page.Contains('href="#unpublished-pdf-heading"') -and $page.Contains('<strong>Draft body</strong>') -and $page.Contains('data:image/svg+xml;base64,'))) {
+                throw 'Expected the draft heading in the table of contents, formatted draft text, and an embedded image.'
+            }
             Invoke-Ui @('wait-for', 'SaveDocument', '-p', 'IsEnabled', '--value', 'True', '-t', '2000')
             if ((Read-Text 'SourceEditor').ReplaceLineEndings() -cne $draft.ReplaceLineEndings()) { throw 'Export changed the editor text.' }
             if ((Get-FileHash -LiteralPath $fixture).Hash -ne $hash) { throw 'Export wrote to the Markdown file.' }
@@ -198,6 +220,7 @@ try {
                 throw 'Expected a PDF with the link annotation from the unsaved draft, not the previous preview.'
             }
         } finally {
+            [IO.File]::Delete($imagePath)
             Invoke-Ui @('set-value', 'SourceEditor', $source)
             Invoke-Ui @('wait-for', 'SaveDocument', '-p', 'IsEnabled', '--value', 'False', '-t', '3000')
             Invoke-Ui @('invoke', 'EditMode')

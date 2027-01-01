@@ -15,7 +15,8 @@
             <Setter Property="Padding" Value="10,8" />
         </Style>
     </Page.Resources>
-    <Grid x:Name="LayoutRoot" RowSpacing="0">
+    <Grid x:Name="LayoutRoot" RowSpacing="0" AllowDrop="True" Background="Transparent"
+          DragEnter="Files_DragOver" DragOver="Files_DragOver" Drop="Files_Drop">
         <Grid.KeyboardAccelerators>
             <KeyboardAccelerator Key="O" Modifiers="Control" Invoked="Open_Accelerator" />
             <KeyboardAccelerator Key="S" Modifiers="Control" Invoked="Save_Accelerator" />
@@ -73,7 +74,7 @@
                             </DataTemplate>
                         </TreeView.ItemTemplate>
                     </TreeView>
-                    <TextBlock x:Name="TreeHint" Text="Your notes, neatly nested.&#x0a;Choose a folder to begin." TextWrapping="Wrap"
+                    <TextBlock x:Name="TreeHint" Text="Choose a folder or drop Markdown files to begin." TextWrapping="Wrap"
                                Margin="12,32" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                IsHitTestVisible="False" />
                 </Grid>
@@ -133,9 +134,17 @@
                                     ToolTipService.ToolTip="Save (Ctrl+S)">
                                 <FontIcon Glyph="&#xE74E;" FontSize="16" />
                             </Button>
-                            <Button Click="ExportPdf_Click" Style="{StaticResource ChromeButton}" Content="Export PDF"
-                                    AutomationProperties.AutomationId="ExportPdf" AutomationProperties.Name="Export PDF"
-                                    ToolTipService.ToolTip="Export this document as a PDF" />
+                            <DropDownButton Content="Export" Background="Transparent" BorderThickness="0"
+                                            AutomationProperties.AutomationId="ExportDocument" AutomationProperties.Name="Export document"
+                                            ToolTipService.ToolTip="Export this document as PDF, Word, or HTML">
+                                <DropDownButton.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="PDF (.pdf)" Click="ExportPdf_Click" AutomationProperties.AutomationId="ExportPdf" />
+                                        <MenuFlyoutItem Text="Word (.docx)" Click="ExportWord_Click" AutomationProperties.AutomationId="ExportWord" />
+                                        <MenuFlyoutItem Text="Standalone HTML (.html)" Click="ExportHtml_Click" AutomationProperties.AutomationId="ExportHtml" />
+                                    </MenuFlyout>
+                                </DropDownButton.Flyout>
+                            </DropDownButton>
                             <ToggleButton IsChecked="{x:Bind ViewModel.LeftAlignPreview, Mode=TwoWay}" Click="PreviewAlignment_Click"
                                           Visibility="{x:Bind local:MainPage.Hidden(ViewModel.IsEditing), Mode=OneWay}"
                                           AutomationProperties.AutomationId="LeftAlignPreview" AutomationProperties.Name="Left-align reading page"
@@ -179,17 +188,17 @@
                             <FontIcon Glyph="&#xE8A5;" FontSize="52" HorizontalAlignment="Left"
                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                             <TextBlock Text="Read beautifully.&#x0a;Write effortlessly." FontSize="32" FontWeight="SemiBold" TextWrapping="Wrap" />
-                            <TextBlock Text="One folder. All your notes. Browse your Markdown, jump between sections, and switch to editing whenever inspiration strikes."
+                            <TextBlock Text="Choose a folder to browse all your notes, or drop one or more Markdown files here to start reading."
                                        TextWrapping="Wrap" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" LineHeight="24" />
                             <Button Content="Choose a folder" Click="OpenFolder_Click" Style="{StaticResource AccentButtonStyle}"
                                     AutomationProperties.AutomationId="WelcomeOpenFolder" />
                             <TextBlock Text="LOCAL FILES  /  NO ACCOUNT NEEDED" FontSize="10" CharacterSpacing="100"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" Margin="0,10,0,0" />
                         </StackPanel>
-                        <WebView2 x:Name="Preview" DefaultBackgroundColor="Transparent"
+                        <WebView2 x:Name="Preview" AllowDrop="False" DefaultBackgroundColor="Transparent"
                                   Visibility="{x:Bind local:MainPage.ViewVisible(ViewModel.HasDocument, ViewModel.IsEditing), Mode=OneWay}"
                                   AutomationProperties.AutomationId="MarkdownPreview" AutomationProperties.Name="Rendered Markdown document" />
-                        <TextBox x:Name="SourceEditor" AcceptsReturn="True" TextWrapping="Wrap" FontFamily="Cascadia Code, Consolas"
+                        <TextBox x:Name="SourceEditor" AllowDrop="False" AcceptsReturn="True" TextWrapping="Wrap" FontFamily="Cascadia Code, Consolas"
                                  FontSize="14" Padding="28,20" BorderThickness="0" Background="Transparent" CornerRadius="0"
                                  VerticalContentAlignment="Top" ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" IsSpellCheckEnabled="False"

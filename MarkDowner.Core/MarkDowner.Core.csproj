@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="HtmlToOpenXml.dll" Version="3.5.0" />
     <PackageReference Include="Markdig" Version="1.6.0" />
   </ItemGroup>
 

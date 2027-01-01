@@ -51,7 +51,7 @@ public partial class MainPageViewModel : ObservableObject
     [ObservableProperty] public partial string FolderName { get; set; } = "Your workspace";
     [ObservableProperty] public partial string RootPath { get; set; } = "";
     [ObservableProperty] public partial string DocumentName { get; set; } = "A little space for your ideas.";
-    [ObservableProperty] public partial string DocumentPath { get; set; } = "Open a folder to start reading.";
+    [ObservableProperty] public partial string DocumentPath { get; set; } = "Open a folder or drop Markdown files to start reading.";
     [ObservableProperty] public partial string Status { get; set; } = "Ready when you are";
     [ObservableProperty] public partial string DocumentStats { get; set; } = "Markdown, without the distractions";
     [ObservableProperty] public partial string FileSummary { get; set; } = "LOCAL MARKDOWN";
@@ -78,7 +78,7 @@ public partial class MainPageViewModel : ObservableObject
         }
     }
 
-    public void Open(DocumentFile file)
+    public void Open(DocumentFile file, string? workspaceRoot)
     {
         lineEnding = MarkdownFormatting.GetLineEnding(file.Text);
         savedText = file.Text;
@@ -87,7 +87,7 @@ public partial class MainPageViewModel : ObservableObject
         HasDocument = true;
         IsEditing = false;
         DocumentName = System.IO.Path.GetFileName(file.Path);
-        DocumentPath = System.IO.Path.GetRelativePath(RootPath, file.Path);
+        DocumentPath = workspaceRoot is null ? file.Path : System.IO.Path.GetRelativePath(workspaceRoot, file.Path);
         Status = "View mode";
     }
 

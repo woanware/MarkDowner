@@ -109,17 +109,21 @@ neither Visual Studio nor a cloud service.
 > Development launches stay **packaged** and use WinApp. Portable release ZIPs
 > are explicitly **unpackaged** and run directly through `MarkDowner.exe`.
 
-Choose **Open folder** in the title bar to select your own notes.
+Choose **Open folder** in the title bar to browse a folder, or drag one or more
+`.md` or `.markdown` files from File Explorer onto the app.
 
 ## 🪄 Make yourself at home
 
 | Action | How it works |
 | --- | --- |
 | **Open a workspace** | Use **Open folder** or **Ctrl+O**. Markdown files appear recursively without changing your folder structure. |
+| **Open dropped files** | Drop a single note to read it immediately. Drop several to open the first and list them all in the explorer, even if they come from different folders. A new drop replaces the list, not the files on disk. |
 | **Find a note** | Filter filenames in the explorer. Refresh after adding, removing, or renaming files outside the app. |
 | **Read or edit** | Use **Edit** or **Ctrl+E** to toggle modes, including when the rendered reader has focus. Formatting tools wrap selected text or insert a placeholder at the caret. |
 | **Save your work** | Use **Save** or **Ctrl+S**. An asterisk marks unsaved changes. |
-| **Export a PDF** | In reading or editing mode, choose **Export PDF** in the document toolbar and pick a filename. The PDF uses your Markdown colours on white pages. Unsaved edits are included without saving or changing the `.md` file. |
+| **Export a PDF** | Choose **Export → PDF (.pdf)** for a paginated copy with your Markdown colours on white pages. |
+| **Export a Word document** | Choose **Export → Word (.docx)** for editable headings, paragraphs, lists, tables and links. Local PNG, JPEG and GIF images are embedded; other image references use their alt text. Word and a Microsoft account are not required. |
+| **Export standalone HTML** | Choose **Export → Standalone HTML (.html)** for one file you can share or open offline in a browser. It keeps your Markdown colours, adds a clickable table of contents when the note has headings, and embeds local PNG, JPEG, GIF, WebP and SVG images. Remote images are not fetched. |
 | **Jump to a section** | Select a heading in **On this page**. Use the contents button to show or hide the outline. |
 | **Make more space** | Hide the explorer with the folder-navigation button. |
 | **Position the reading page** | Toggle **Left-align reading page** in the document header. On places the page against the left edge; off restores the centred reading column. Your choice is kept as you browse documents during the session. Source editing is always left-aligned. |
@@ -130,8 +134,15 @@ Choose **Open folder** in the title bar to select your own notes.
 > **Ctrl+O** opens your workspace, **Ctrl+E** switches modes, and **Ctrl+S** saves.
 > Those three shortcuts cover the everyday flow.
 
-Leaving a document, changing folders, or closing the window with unsaved edits
-prompts you to **save**, **discard**, or **cancel**.
+Leaving a document, dropping a new set of files, changing folders, or closing
+the window with unsaved edits prompts you to **save**, **discard**, or **cancel**.
+Dropped notes save to their original paths. Cancelling a drop keeps both your
+draft and the current explorer list.
+
+All three export formats work in reading and editing modes. They include your current
+edits without saving the original Markdown file. For dropped notes, each note's
+own folder is the boundary for relative links and local images; MarkDowner does
+not scan a common parent folder.
 
 ## 🛡️ Built for your files
 
@@ -191,8 +202,8 @@ repository secrets, or personal access token are needed; it uses GitHub's
 built-in workflow token. It does not publish the release automatically.
 
 For each release, open **Actions > Release > Run workflow**, select **main**,
-and enter an increasing version such as `1.0.2` without a `v` prefix. The
-corresponding release tag (`v1.0.2` in this example) targets the
+and enter an increasing version such as `1.0.3` without a `v` prefix. The
+corresponding release tag (`v1.0.3` in this example) targets the
 commit selected when the workflow starts. Existing tags and releases are never
 overwritten. Review the resulting draft under **Releases**, then publish it.
 

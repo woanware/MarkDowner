@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.Web.WebView2.Core;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
 using Microsoft.UI.System;
 using Windows.System;
@@ -18,6 +19,8 @@ public sealed partial class MainPage : Page
 {
     private const int KeyboardHookType = 2;
     private DocumentFile? currentFile;
+    private string documentRoot = "";
+    private IReadOnlyList<DocumentNode>? droppedFiles;
     private bool viewerReady;
     private bool allowClose;
     private bool closingDialog;
@@ -162,12 +165,59 @@ public sealed partial class MainPage : Page
             await LoadFolderAsync(folder.Path);
     });
 
+    private void Files_DragOver(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+            return;
+        e.Handled = true;
+        e.AcceptedOperation = ViewModel.IsBusy ? DataPackageOperation.None : DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "Open Markdown files";
+    }
+
+    private async void Files_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+            return;
+        e.Handled = true;
+        if (ViewModel.IsBusy)
+            return;
+        var deferral = e.GetDeferral();
+        await RunAsync(async () =>
+        {
+            string[] paths;
+            try { paths = (await e.DataView.GetStorageItemsAsync()).Select(item => item.Path).ToArray(); }
+            finally { deferral.Complete(); }
+
+            var selection = await Task.Run(() => DocumentStore.SelectFiles(paths));
+            if (selection.Nodes.Count == 0)
+            {
+                ShowError("No Markdown files to open", selection.Warnings.FirstOrDefault() ?? "Drop .md or .markdown files from File Explorer.");
+                return;
+            }
+            if (!await ConfirmUnsavedAsync())
+                return;
+
+            await OpenDocumentAsync(selection.Nodes[0].Path, null);
+            droppedFiles = selection.Nodes;
+            ViewModel.RootPath = "";
+            ViewModel.FolderName = "Dropped files";
+            FileFilter.Text = "";
+            ViewModel.SetFiles(droppedFiles, "");
+            ViewModel.ShowExplorer = true;
+            UpdatePaneWidths();
+            UpdateTreeHint();
+            SelectCurrentFile();
+            ShowScanWarnings(selection);
+        });
+    }
+
     private async Task LoadFolderAsync(string root)
     {
         if (!Directory.Exists(root))
             throw new DirectoryNotFoundException("The selected folder is no longer available.");
         ViewModel.Status = "Reading folder...";
         var scan = await Task.Run(() => DocumentStore.Scan(root));
+        droppedFiles = null;
         ViewModel.RootPath = root;
         ViewModel.FolderName = new DirectoryInfo(root).Name;
         ViewModel.SetFiles(scan.Nodes, FileFilter.Text);
@@ -198,13 +248,17 @@ public sealed partial class MainPage : Page
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
-        if (ViewModel.RootPath.Length == 0)
+        if (ViewModel.RootPath.Length == 0 && droppedFiles is null)
             return;
-        var scan = await Task.Run(() => DocumentStore.Scan(ViewModel.RootPath));
+        var selection = droppedFiles;
+        var scan = await Task.Run(() => selection is null ? DocumentStore.Scan(ViewModel.RootPath) :
+            DocumentStore.SelectFiles(selection.Select(item => item.Path)));
         ViewModel.SetFiles(scan.Nodes, FileFilter.Text);
         UpdateTreeHint();
+        SelectCurrentFile();
         ShowScanWarnings(scan);
-        ViewModel.Status = ViewModel.IsDirty ? "Folder refreshed / unsaved edits preserved" : "Folder refreshed";
+        var refreshed = selection is null ? "Folder refreshed" : "Dropped files refreshed";
+        ViewModel.Status = ViewModel.IsDirty ? refreshed + " / unsaved edits preserved" : refreshed;
     });
 
     private async void FileTree_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
@@ -216,21 +270,23 @@ public sealed partial class MainPage : Page
             if (currentFile?.Path == item.Path && ViewModel.IsDirty)
                 return;
             if (await ConfirmUnsavedAsync())
-                await OpenDocumentAsync(item.Path);
+                await OpenDocumentAsync(item.Path, droppedFiles is null ? ViewModel.RootPath : null);
         });
         SelectCurrentFile();
     }
 
-    private async Task OpenDocumentAsync(string path)
+    private async Task OpenDocumentAsync(string path, string? workspaceRoot)
     {
-        path = DocumentStore.ResolveInsideRoot(ViewModel.RootPath, path);
+        var root = workspaceRoot ?? Path.GetDirectoryName(path)!;
+        path = DocumentStore.ResolveInsideRoot(root, path);
         if (!DocumentStore.IsMarkdown(path))
             throw new IOException("Only .md and .markdown documents can be opened.");
         var file = await DocumentStore.ReadAsync(path);
         var rendered = await Task.Run(() => MarkdownDocument.Render(file.Text));
-        NavigatePreview(rendered, file.Path);
+        NavigatePreview(rendered, file.Path, root);
+        documentRoot = root;
         currentFile = file;
-        ViewModel.Open(file);
+        ViewModel.Open(file, workspaceRoot);
         UpdateOutline(rendered);
         SetEditLabel();
         App.Window.Title = $"{ViewModel.DocumentName} - MarkDowner";
@@ -266,8 +322,8 @@ public sealed partial class MainPage : Page
     private void UpdateTreeHint()
     {
         TreeHint.Visibility = ViewModel.Files.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        TreeHint.Text = ViewModel.RootPath.Length == 0 ? "Your notes, neatly nested.\nChoose a folder to begin." :
-            FileFilter.Text.Length > 0 ? "No matching files." : "No Markdown files in this folder.";
+        TreeHint.Text = droppedFiles is null && ViewModel.RootPath.Length == 0 ? "Choose a folder or drop Markdown files to begin." :
+            FileFilter.Text.Length > 0 ? "No matching files." : droppedFiles is null ? "No Markdown files in this folder." : "No dropped files available.";
     }
 
     private async void Edit_Click(object sender, RoutedEventArgs e) => await ToggleEditAsync();
@@ -298,30 +354,64 @@ public sealed partial class MainPage : Page
 
     private async void Save_Click(object sender, RoutedEventArgs e) => await RunAsync(SaveDocumentAsync);
 
-    private async void ExportPdf_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    private enum ExportFormat { Pdf, Word, Html }
+
+    private async void ExportPdf_Click(object sender, RoutedEventArgs e) => await ExportAsync(ExportFormat.Pdf);
+    private async void ExportWord_Click(object sender, RoutedEventArgs e) => await ExportAsync(ExportFormat.Word);
+    private async void ExportHtml_Click(object sender, RoutedEventArgs e) => await ExportAsync(ExportFormat.Html);
+
+    private Task ExportAsync(ExportFormat format) => RunAsync(async () =>
     {
         if (currentFile is null)
             return;
+        var (extension, label, title) = format switch
+        {
+            ExportFormat.Pdf => (".pdf", "PDF document", "Export PDF"),
+            ExportFormat.Word => (".docx", "Word document", "Export Word document"),
+            ExportFormat.Html => (".html", "HTML document", "Export HTML"),
+            _ => throw new ArgumentOutOfRangeException(nameof(format))
+        };
         var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(App.Window.AppWindow.Id)
         {
-            Title = "Export PDF",
+            Title = title,
             SuggestedFileName = Path.GetFileNameWithoutExtension(currentFile.Path),
             SuggestedStartFolder = Path.GetDirectoryName(currentFile.Path),
-            DefaultFileExtension = ".pdf",
+            DefaultFileExtension = extension,
             ShowOverwritePrompt = true
         };
-        picker.FileTypeChoices.Add("PDF document", [".pdf"]);
+        picker.FileTypeChoices.Add(label, [extension]);
         var destination = await picker.PickSaveFileAsync();
         if (destination is null)
             return;
-        if (!Path.GetExtension(destination.Path).Equals(".pdf", StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Choose a filename ending in .pdf. No file was exported.");
+        if (!Path.GetExtension(destination.Path).Equals(extension, StringComparison.OrdinalIgnoreCase))
+            throw new IOException($"Choose a filename ending in {extension}. No file was exported.");
 
-        if (ViewModel.IsEditing)
+        var temporary = Path.Combine(Path.GetDirectoryName(destination.Path)!, $"{Guid.NewGuid():N}{extension}");
+        try
         {
             var source = ViewModel.SourceText;
-            NavigatePreview(await Task.Run(() => MarkdownDocument.Render(source)), currentFile.Path);
+            var path = currentFile.Path;
+            if (format == ExportFormat.Html)
+            {
+                var dark = ActualTheme == ElementTheme.Dark;
+                var scheme = ActiveReaderScheme;
+                var leftAligned = ViewModel.LeftAlignPreview;
+                await Task.Run(() => HtmlExport.WriteAsync(temporary, source, documentRoot, path, scheme, dark, leftAligned));
+            }
+            else if (format == ExportFormat.Word)
+                await Task.Run(() => WordExport.WriteAsync(temporary, source, documentRoot, path));
+            else
+                await WritePdfAsync(temporary, source, path);
+            File.Move(temporary, destination.Path, overwrite: true);
         }
+        finally { File.Delete(temporary); }
+        ViewModel.Status = $"Exported {Path.GetFileName(destination.Path)}" + (ViewModel.IsDirty ? " / unsaved changes" : "");
+    });
+
+    private async Task WritePdfAsync(string temporary, string source, string notePath)
+    {
+        if (ViewModel.IsEditing)
+            NavigatePreview(await Task.Run(() => MarkdownDocument.Render(source)), notePath);
         try
         {
             if (previewLoaded is null || !await previewLoaded.Task.WaitAsync(TimeSpan.FromSeconds(30)))
@@ -333,23 +423,15 @@ public sealed partial class MainPage : Page
         var settings = core.Environment.CreatePrintSettings();
         settings.ShouldPrintBackgrounds = true;
         settings.ShouldPrintHeaderAndFooter = false;
-        // Replace an existing PDF only after WebView2 has finished writing the new one.
-        var temporary = Path.Combine(Path.GetDirectoryName(destination.Path)!, $"{Guid.NewGuid():N}.pdf");
-        try
-        {
-            if (!await core.PrintToPdfAsync(temporary, settings))
-                throw new IOException("WebView2 couldn't export this document to PDF.");
-            File.Move(temporary, destination.Path, overwrite: true);
-        }
-        finally { File.Delete(temporary); }
-        ViewModel.Status = $"Exported {Path.GetFileName(destination.Path)}" + (ViewModel.IsDirty ? " / unsaved changes" : "");
-    });
+        if (!await core.PrintToPdfAsync(temporary, settings))
+            throw new IOException("WebView2 couldn't export this document to PDF.");
+    }
 
     private async Task SaveDocumentAsync()
     {
         if (currentFile is null || !ViewModel.IsDirty)
             return;
-        DocumentStore.ResolveInsideRoot(ViewModel.RootPath, currentFile.Path);
+        DocumentStore.ResolveInsideRoot(documentRoot, currentFile.Path);
         var text = ViewModel.SourceText;
         currentFile = await DocumentStore.SaveAsync(currentFile, text);
         ViewModel.MarkSaved(text);
@@ -470,17 +552,17 @@ public sealed partial class MainPage : Page
             }
             else if (viewerReady)
             {
-                await Preview.CoreWebView2.ExecuteScriptAsync(PreviewPage.ScrollScript(section.Heading.Id));
+                await Preview.CoreWebView2.ExecuteScriptAsync(PreviewScript.Scroll(section.Heading.Id));
                 ViewModel.Status = $"Section: {section.Text}";
             }
         });
     }
 
-    private void NavigatePreview(RenderedDocument rendered, string path)
+    private void NavigatePreview(RenderedDocument rendered, string path, string? root = null)
     {
         if (!viewerReady)
             throw new InvalidOperationException("The Markdown preview isn't available. Check that Microsoft Edge WebView2 Runtime is installed, then restart MarkDowner.");
-        var html = PreviewPage.Build(rendered, ViewModel.RootPath, path, ActualTheme == ElementTheme.Dark,
+        var html = ReaderPage.Preview(rendered, root ?? documentRoot, path, ActualTheme == ElementTheme.Dark,
             themeSettings?.HighContrast == true, ViewModel.LeftAlignPreview, ActiveReaderScheme);
         if (Encoding.UTF8.GetByteCount(html) > 1_900_000)
             throw new IOException("This document is too large for the preview (approximately 2 MB of rendered HTML). It has not been changed.");
@@ -514,17 +596,23 @@ public sealed partial class MainPage : Page
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri))
             throw new IOException("The document contains an invalid link.");
-        if (uri.Host == PreviewPage.Host)
+        if (uri.Host == ReaderPage.Host)
         {
             var relative = Uri.UnescapeDataString(uri.AbsolutePath).TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
-            var path = DocumentStore.ResolveInsideRoot(ViewModel.RootPath, relative);
+            var path = DocumentStore.ResolveInsideRoot(documentRoot, relative);
             if (currentFile is not null && path.Equals(currentFile.Path, StringComparison.OrdinalIgnoreCase))
             {
-                await Preview.CoreWebView2.ExecuteScriptAsync(PreviewPage.ScrollScript(Uri.UnescapeDataString(uri.Fragment.TrimStart('#'))));
+                await Preview.CoreWebView2.ExecuteScriptAsync(PreviewScript.Scroll(Uri.UnescapeDataString(uri.Fragment.TrimStart('#'))));
             }
             else if (await ConfirmUnsavedAsync())
             {
-                await OpenDocumentAsync(path);
+                await OpenDocumentAsync(path, droppedFiles is null ? ViewModel.RootPath : null);
+                if (droppedFiles is not null && !droppedFiles.Any(n => n.Path.Equals(path, StringComparison.OrdinalIgnoreCase)))
+                {
+                    droppedFiles = [.. droppedFiles, new(Path.GetFileName(path), path, false, [])];
+                    ViewModel.SetFiles(droppedFiles, FileFilter.Text);
+                    SelectCurrentFile();
+                }
                 pendingAnchor = Uri.UnescapeDataString(uri.Fragment.TrimStart('#'));
             }
         }
@@ -553,7 +641,7 @@ public sealed partial class MainPage : Page
         else if (pendingAnchor is { Length: > 0 } anchor)
         {
             pendingAnchor = null;
-            await RunAsync(async () => await sender.ExecuteScriptAsync(PreviewPage.ScrollScript(anchor)));
+            await RunAsync(async () => await sender.ExecuteScriptAsync(PreviewScript.Scroll(anchor)));
         }
     }
 
@@ -605,10 +693,10 @@ public sealed partial class MainPage : Page
         try
         {
             var uri = new Uri(args.Request.Uri);
-            if (uri.Host != PreviewPage.Host)
+            if (uri.Host != ReaderPage.Host)
                 throw new IOException("Remote images are disabled for privacy.");
             var relative = Uri.UnescapeDataString(uri.AbsolutePath).TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
-            var path = DocumentStore.ResolveInsideRoot(ViewModel.RootPath, relative);
+            var path = DocumentStore.ResolveInsideRoot(documentRoot, relative);
             var type = Path.GetExtension(path).ToLowerInvariant() switch
             {
                 ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg",
@@ -639,7 +727,7 @@ public sealed partial class MainPage : Page
         await RunAsync(async () =>
         {
             if (viewerReady && currentFile is not null && !ViewModel.IsEditing)
-                await Preview.CoreWebView2.ExecuteScriptAsync(PreviewPage.AlignmentScript(ViewModel.LeftAlignPreview));
+                await Preview.CoreWebView2.ExecuteScriptAsync(PreviewScript.Alignment(ViewModel.LeftAlignPreview));
         });
 
     private void UpdatePaneWidths()
@@ -653,7 +741,7 @@ public sealed partial class MainPage : Page
         preferences.Save(scheme);
         ActiveReaderScheme = scheme;
         if (viewerReady && ViewModel.HasDocument && !ViewModel.IsEditing)
-            await Preview.CoreWebView2.ExecuteScriptAsync(PreviewPage.SchemeScript(scheme));
+            await Preview.CoreWebView2.ExecuteScriptAsync(PreviewScript.Scheme(scheme));
     });
 
     internal void ToggleTheme()
